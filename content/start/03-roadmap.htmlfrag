@@ -1,0 +1,71 @@
+<header><h1>Roadmap</h1></header>
+<p class="intro">
+          Peak OS begins with a standalone application and a simulated operating-system boundary.
+        </p>
+<table>
+<thead>
+<tr>
+<th scope="col">Milestone</th>
+<th scope="col">Scope</th>
+<th scope="col">Implementation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.1</td>
+<td>Project setup and Settings layout</td>
+<td>Implemented</td>
+</tr>
+<tr>
+<td>0.2</td>
+<td>Functional simulated Wi-Fi settings</td>
+<td>Implemented with simulated hardware</td>
+</tr>
+<tr>
+<td>0.3</td>
+<td>Real NetworkManager scanning</td>
+<td>
+                Implemented in the developer runtime. Verification on real Wi-Fi hardware is
+                pending.
+              </td>
+</tr>
+<tr>
+<td>0.4</td>
+<td>Real Wi-Fi connection and authentication</td>
+<td>
+                Implemented as opt-in developer mode for temporary connections. Real hardware
+                verification is pending. Packaged OS session identity remains planned.
+              </td>
+</tr>
+<tr>
+<td>0.5</td>
+<td>Saved network management</td>
+<td>
+                Implemented in opt-in developer mode for private open and Personal Wi-Fi profiles.
+                Real hardware verification is pending.
+              </td>
+</tr>
+<tr>
+<td>0.6</td>
+<td>Error handling and captive portals</td>
+<td>
+                Implemented in the simulator and developer runtime. Verification with a live hotspot
+                and a browser redirect is pending.
+              </td>
+</tr>
+<tr>
+<td>0.7</td>
+<td>Security verification</td>
+<td>Local API checks in 0.2. Full integration review planned.</td>
+</tr>
+<tr>
+<td>1.0</td>
+<td>Debian packaging and integration</td>
+<td>Planned. Browser-first startup, systemd, and packaging.</td>
+</tr>
+</tbody>
+</table>
+<p>
+          See <a href="#wifi-settings">Wi-Fi settings</a> for ways to exercise the current
+          implementation.
+        </p>

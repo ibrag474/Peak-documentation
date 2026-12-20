@@ -1,0 +1,656 @@
+<header>
+<h1>The custom dock</h1>
+<p>Peak Desktop Environment · <code>peak-04-the-custom-dock</code> · working tree based on <code>25d15ec96ad3</code></p>
+</header>
+<p>The dock puts quick-access bookmarks on the left, the native tab strip in the middle, and a clock on the right. All three share a <code>#191919</code> background in regular color modes and the system palette in forced-colors mode.</p>
+<p>The dock stays visible in browser fullscreen (<kbd>F11</kbd>) and hides in page or video fullscreen. The new-tab <strong>+</strong> is beside the address bar. For tab selection, overlap, and detaching behavior, see <a href="#bottom-tab-bar">Bottom tab bar</a>.</p>
+<p>See <a href="#minimize-maximize">Minimize and maximize windows</a> for the window controls and dock restore behavior.</p>
+<h2 id="quick-access">Set up quick-access bookmarks</h2>
+<ol>
+<li>From the Bookmarks menu, open <strong>Manage Bookmarks</strong>.</li>
+<li>Create a folder named exactly <code>peak-quick-access</code> under <strong>Bookmarks Toolbar</strong>, <strong>Bookmarks Menu</strong>, or <strong>Other Bookmarks</strong>.</li>
+<li>Add website bookmarks directly to that folder. Drag them into the order you want them to appear in the dock.</li>
+</ol>
+<p>The dock shows favicons for direct HTTP and HTTPS bookmarks. It skips nested bookmarks and separators. A site's title appears in the tooltip and is available to screen readers. A generic bookmark icon appears when a favicon is unavailable.</p>
+<p>Click an icon, or focus it and press <kbd>Enter</kbd>, to open the site in a new foreground tab. Bookmark changes appear automatically. The strip takes up at most 30% of the dock width and scrolls when the icons overflow. It disappears when there are no eligible bookmarks. If several folders have the exact same name, Peak uses the oldest one.</p>
+<h2>Clock</h2>
+<p>The clock shows local time using the system's 12- or 24-hour format and updates at the start of each minute. Hover over it for the full date. The display also refreshes after wake, a time zone or application locale change, or when the Peak window regains focus.</p>
+<h2>Try it</h2>
+<p>Quit Peak completely. From the fork's root, rebuild the frontend and relaunch with a fresh startup cache.</p>
+<pre><code>./mach build faster
+MOZ_PURGE_CACHES=1 ./mach run</code></pre>
+<ol>
+<li>Set up the quick-access folder and add two website bookmarks. Check that the dock shows their icons in folder order.</li>
+<li>Reorder the bookmarks and open one from the dock. Check that it opens in a new foreground tab.</li>
+<li>Hover over the clock to see the date. Check that the background is continuous across the bookmark, tab, and clock areas.</li>
+<li>Press <kbd>F11</kbd> and check that the dock stays visible. Enter fullscreen from a page or video and check that the dock returns when you exit.</li>
+</ol>
+<h2>Code changes</h2>
+<p>The patches show the current branch changes relative to the bottom tab bar commit <code>25d15ec96ad3</code>.</p>
+<h3>Dock layout and appearance</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/base/content/navigator-toolbox.inc.xhtml"><code>navigator-toolbox.inc.xhtml</code></a></h4>
+<p>Defines <code>#workspace-bottom-bar</code> with a horizontal bookmark scroller and clock label.</p>
+<details><summary>View patch for navigator-toolbox.inc.xhtml</summary><pre><code>@@ -106,6 +106,15 @@
+ 
+   &lt;/toolbar&gt;
+ 
+<span class="diff-add">+  &lt;hbox id="workspace-bottom-bar" hidden="true"&gt;</span>
+<span class="diff-add">+    &lt;arrowscrollbox id="workspace-quick-access"</span>
+<span class="diff-add">+                    orient="horizontal"</span>
+<span class="diff-add">+                    clicktoscroll=""</span>
+<span class="diff-add">+                    role="group"</span>
+<span class="diff-add">+                    data-l10n-id="tabbrowser-workspace-quick-access"/&gt;</span>
+<span class="diff-add">+    &lt;label id="workspace-clock" class="plain"/&gt;</span>
+<span class="diff-add">+  &lt;/hbox&gt;</span>
+<span class="diff-add">+</span>
+   &lt;toolbar id="nav-bar"
+            class="browser-toolbar"
+            data-l10n-id="navbar-accessible"</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tab-bar-visibility.mjs"><code>tab-bar-visibility.mjs</code></a></h4>
+<p>Moves the native <code>#TabsToolbar</code> between the bookmark strip and the clock in Peak workspaces. Starts the dock modules once per window and keeps the existing visibility rules.</p>
+<details><summary>View patch for tab-bar-visibility.mjs</summary><pre><code>@@ -4,8 +4,12 @@
+ 
+ /* global BrowserHandler, CustomTitlebar, gBrowser, gNavToolbox */
+ 
+<span class="diff-add">+import { startWorkspaceClock } from "./workspace-clock.mjs";</span>
+<span class="diff-add">+import { startWorkspaceQuickAccess } from "./workspace-quick-access.mjs";</span>
+<span class="diff-add">+</span>
+ export const TabBarVisibility = {
+   _initialUpdateDone: false,
+<span class="diff-add">+  _bottomBarStarted: false,</span>
+ 
+   update(force = false) {
+     let isPopup = !window.toolbar.visible;
+@@ -32,6 +36,21 @@ export const TabBarVisibility = {
+     let tabsToolbar = /** @type {XULElement} */ (
+       document.getElementById("TabsToolbar")
+     );
+<span class="diff-add">+    let bottomBar = document.getElementById("workspace-bottom-bar");</span>
+<span class="diff-add">+    let clock = document.getElementById("workspace-clock");</span>
+<span class="diff-add">+    if (hasWorkspace &amp;&amp; tabsToolbar.parentElement !== bottomBar) {</span>
+<span class="diff-add">+      bottomBar.moveBefore(tabsToolbar, clock);</span>
+<span class="diff-add">+    } else if (!hasWorkspace &amp;&amp; tabsToolbar.parentElement === bottomBar) {</span>
+<span class="diff-add">+      gNavToolbox.moveBefore(tabsToolbar, bottomBar);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    bottomBar.hidden = !hasWorkspace || hideTabsToolbar;</span>
+<span class="diff-add">+    if (!bottomBar.hidden &amp;&amp; !this._bottomBarStarted) {</span>
+<span class="diff-add">+      startWorkspaceClock(clock);</span>
+<span class="diff-add">+      startWorkspaceQuickAccess(</span>
+<span class="diff-add">+        document.getElementById("workspace-quick-access")</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      this._bottomBarStarted = true;</span>
+<span class="diff-add">+    }</span>
+ 
+     let tabsAtTop = !hasWorkspace &amp;&amp; !hideTabsToolbar;
+     gNavToolbox.toggleAttribute("tabs-hidden", !tabsAtTop);</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/themes/shared/browser-shared.css"><code>browser-shared.css</code></a></h4>
+<p>Positions the dock at the bottom of the workspace. The tab strip inherits the dock background and foreground, bookmark overflow scrolls within its allotted width, and the clock keeps a single line.</p>
+<details><summary>View patch for browser-shared.css</summary><pre><code>@@ -612,20 +612,53 @@ body {
+   --toolbar-edge-padding: 4px;
+ }
+ 
+<span class="diff-remove">-#TabsToolbar {</span>
+<span class="diff-remove">-  :root[workspace-window] &amp; {</span>
+<span class="diff-remove">-    position: fixed;</span>
+<span class="diff-remove">-    inset-inline: 0;</span>
+<span class="diff-remove">-    inset-block-end: 0;</span>
+<span class="diff-add">+#workspace-bottom-bar {</span>
+<span class="diff-add">+  position: fixed;</span>
+<span class="diff-add">+  inset-inline: 0;</span>
+<span class="diff-add">+  inset-block-end: 0;</span>
+<span class="diff-add">+  align-items: center;</span>
+ 
+<span class="diff-remove">-    @media not (forced-colors) {</span>
+<span class="diff-remove">-      --tab-text-color: var(--color-gray-0);</span>
+<span class="diff-remove">-      --tab-text-color-hover: var(--tab-text-color);</span>
+<span class="diff-add">+  @media (forced-colors) {</span>
+<span class="diff-add">+    background-color: var(--background-color-canvas);</span>
+<span class="diff-add">+    color: var(--text-color);</span>
+<span class="diff-add">+  }</span>
+ 
+<span class="diff-remove">-      /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens -- Peak's workspace tab strip color. */</span>
+<span class="diff-remove">-      background-color: #191919;</span>
+<span class="diff-remove">-      color: var(--tab-text-color);</span>
+<span class="diff-remove">-    }</span>
+<span class="diff-add">+  @media not (forced-colors) {</span>
+<span class="diff-add">+    --tab-text-color: var(--color-gray-0);</span>
+<span class="diff-add">+    --tab-text-color-hover: var(--tab-text-color);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens -- Peak's workspace bottom bar color. */</span>
+<span class="diff-add">+    background-color: #191919;</span>
+<span class="diff-add">+    color: var(--tab-text-color);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+}</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+#workspace-quick-access {</span>
+<span class="diff-add">+  min-inline-size: 0;</span>
+<span class="diff-add">+  max-inline-size: 30%;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  @media not (forced-colors) {</span>
+<span class="diff-add">+    --toolbarbutton-icon-fill: currentColor;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  &amp;:empty {</span>
+<span class="diff-add">+    display: none;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+}</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+#workspace-clock {</span>
+<span class="diff-add">+  flex: none;</span>
+<span class="diff-add">+  margin-inline: var(--space-medium);</span>
+<span class="diff-add">+  font-variant-numeric: tabular-nums;</span>
+<span class="diff-add">+  white-space: nowrap;</span>
+<span class="diff-add">+}</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+#TabsToolbar {</span>
+<span class="diff-add">+  #workspace-bottom-bar &gt; &amp; {</span>
+<span class="diff-add">+    min-width: 0;</span>
+<span class="diff-add">+    align-self: stretch;</span>
+<span class="diff-add">+    background-color: inherit;</span>
+<span class="diff-add">+    color: inherit;</span>
+ 
+     &gt; :is(
+       .titlebar-spacer,</code></pre></details>
+</section>
+<h3>Quick-access bookmarks and clock</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/workspace-quick-access.mjs"><code>workspace-quick-access.mjs</code></a></h4>
+<p>Finds the <code>peak-quick-access</code> folder through Firefox Places, renders its direct website bookmarks in order, and listens for bookmark changes. Activating an icon opens the bookmark in a new foreground tab.</p>
+<details><summary>View patch for workspace-quick-access.mjs</summary><pre><code>@@ -0,0 +1,114 @@
+<span class="diff-add">+/* This Source Code Form is subject to the terms of the Mozilla Public</span>
+<span class="diff-add">+ * License, v. 2.0. If a copy of the MPL was not distributed with this</span>
+<span class="diff-add">+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+const FOLDER_TITLE = "peak-quick-access";</span>
+<span class="diff-add">+const BOOKMARK_EVENTS = [</span>
+<span class="diff-add">+  "bookmark-added",</span>
+<span class="diff-add">+  "bookmark-removed",</span>
+<span class="diff-add">+  "bookmark-moved",</span>
+<span class="diff-add">+  "bookmark-title-changed",</span>
+<span class="diff-add">+  "bookmark-url-changed",</span>
+<span class="diff-add">+];</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+export function startWorkspaceQuickAccess(strip) {</span>
+<span class="diff-add">+  const win = strip.documentGlobal;</span>
+<span class="diff-add">+  const { bookmarks, observers } = win.PlacesUtils;</span>
+<span class="diff-add">+  let folderGuid;</span>
+<span class="diff-add">+  let revision = 0;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  function render(entries) {</span>
+<span class="diff-add">+    const buttons = new Map(</span>
+<span class="diff-add">+      Array.from(strip.children, button =&gt; [button.dataset.guid, button])</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    let next = strip.firstElementChild;</span>
+<span class="diff-add">+    for (const { guid, title, url } of entries) {</span>
+<span class="diff-add">+      let button = buttons.get(guid);</span>
+<span class="diff-add">+      if (!button) {</span>
+<span class="diff-add">+        button = strip.ownerDocument.createXULElement("toolbarbutton");</span>
+<span class="diff-add">+        button.classList.add("bookmark-item");</span>
+<span class="diff-add">+        button.setAttribute("tabindex", "0");</span>
+<span class="diff-add">+        button.dataset.guid = guid;</span>
+<span class="diff-add">+        strip.insertBefore(button, next);</span>
+<span class="diff-add">+      } else if (button !== next) {</span>
+<span class="diff-add">+        strip.moveBefore(button, next);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      const label = title || url.href;</span>
+<span class="diff-add">+      button.setAttribute("tooltiptext", label);</span>
+<span class="diff-add">+      button.setAttribute("aria-label", label);</span>
+<span class="diff-add">+      if (button.dataset.url !== url.href) {</span>
+<span class="diff-add">+        button.dataset.url = url.href;</span>
+<span class="diff-add">+        button.setAttribute("image", `page-icon:${url.href}`);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      next = button.nextElementSibling;</span>
+<span class="diff-add">+      buttons.delete(guid);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    for (const button of buttons.values()) {</span>
+<span class="diff-add">+      button.remove();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  async function refresh() {</span>
+<span class="diff-add">+    const currentRevision = ++revision;</span>
+<span class="diff-add">+    const matches = await bookmarks.search({ title: FOLDER_TITLE });</span>
+<span class="diff-add">+    if (currentRevision !== revision) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    const folder = matches</span>
+<span class="diff-add">+      .filter(item =&gt; item.type === bookmarks.TYPE_FOLDER)</span>
+<span class="diff-add">+      .sort(</span>
+<span class="diff-add">+        (a, b) =&gt; a.dateAdded - b.dateAdded || a.guid.localeCompare(b.guid)</span>
+<span class="diff-add">+      )[0];</span>
+<span class="diff-add">+    folderGuid = folder?.guid ?? null;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const entries = [];</span>
+<span class="diff-add">+    if (folderGuid) {</span>
+<span class="diff-add">+      await bookmarks.fetch({ parentGuid: folderGuid }, item =&gt; {</span>
+<span class="diff-add">+        if (item.url?.protocol === "http:" || item.url?.protocol === "https:") {</span>
+<span class="diff-add">+          entries.push(item);</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      });</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    if (currentRevision === revision) {</span>
+<span class="diff-add">+      render(entries);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  function onBookmarkChanges(events) {</span>
+<span class="diff-add">+    if (</span>
+<span class="diff-add">+      events.some(</span>
+<span class="diff-add">+        event =&gt;</span>
+<span class="diff-add">+          !event.isTagging &amp;&amp;</span>
+<span class="diff-add">+          (folderGuid === undefined ||</span>
+<span class="diff-add">+            (event.itemType === bookmarks.TYPE_FOLDER &amp;&amp;</span>
+<span class="diff-add">+              event.title === FOLDER_TITLE) ||</span>
+<span class="diff-add">+            (folderGuid &amp;&amp;</span>
+<span class="diff-add">+              [event.guid, event.parentGuid, event.oldParentGuid].includes(</span>
+<span class="diff-add">+                folderGuid</span>
+<span class="diff-add">+              )))</span>
+<span class="diff-add">+      )</span>
+<span class="diff-add">+    ) {</span>
+<span class="diff-add">+      refresh().catch(console.error);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  strip.addEventListener("command", event =&gt; {</span>
+<span class="diff-add">+    const url = event.target.dataset.url;</span>
+<span class="diff-add">+    if (url) {</span>
+<span class="diff-add">+      win.openWebLinkIn(url, "tab", { inBackground: false });</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  });</span>
+<span class="diff-add">+  observers.addListener(BOOKMARK_EVENTS, onBookmarkChanges);</span>
+<span class="diff-add">+  win.addEventListener(</span>
+<span class="diff-add">+    "unload",</span>
+<span class="diff-add">+    () =&gt; {</span>
+<span class="diff-add">+      observers.removeListener(BOOKMARK_EVENTS, onBookmarkChanges);</span>
+<span class="diff-add">+      revision++;</span>
+<span class="diff-add">+    },</span>
+<span class="diff-add">+    { once: true }</span>
+<span class="diff-add">+  );</span>
+<span class="diff-add">+  refresh().catch(console.error);</span>
+<span class="diff-add">+}</span></code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/workspace-clock.mjs"><code>workspace-clock.mjs</code></a></h4>
+<p>Uses the browser’s locale-aware formatter for the time label and date tooltip. Refreshes on the minute boundary and on relevant system and window events.</p>
+<details><summary>View patch for workspace-clock.mjs</summary><pre><code>@@ -0,0 +1,48 @@
+<span class="diff-add">+/* This Source Code Form is subject to the terms of the Mozilla Public</span>
+<span class="diff-add">+ * License, v. 2.0. If a copy of the MPL was not distributed with this</span>
+<span class="diff-add">+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+export function startWorkspaceClock(clock) {</span>
+<span class="diff-add">+  const win = clock.documentGlobal;</span>
+<span class="diff-add">+  const minute = 60_000;</span>
+<span class="diff-add">+  const refreshTopics = [</span>
+<span class="diff-add">+    "default-timezone-changed",</span>
+<span class="diff-add">+    "intl:app-locales-changed",</span>
+<span class="diff-add">+    "wake_notification",</span>
+<span class="diff-add">+  ];</span>
+<span class="diff-add">+  let timeout;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  function refresh() {</span>
+<span class="diff-add">+    win.clearTimeout(timeout);</span>
+<span class="diff-add">+    const now = new Date();</span>
+<span class="diff-add">+    const time = new Services.intl.DateTimeFormat(undefined, {</span>
+<span class="diff-add">+      timeStyle: "short",</span>
+<span class="diff-add">+    }).format(now);</span>
+<span class="diff-add">+    const date = new Services.intl.DateTimeFormat(undefined, {</span>
+<span class="diff-add">+      dateStyle: "full",</span>
+<span class="diff-add">+    }).format(now);</span>
+<span class="diff-add">+    if (clock.getAttribute("value") !== time) {</span>
+<span class="diff-add">+      clock.setAttribute("value", time);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    if (clock.getAttribute("tooltiptext") !== date) {</span>
+<span class="diff-add">+      clock.setAttribute("tooltiptext", date);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    timeout = win.setTimeout(refresh, minute - (now.getTime() % minute));</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  refresh();</span>
+<span class="diff-add">+  for (const topic of refreshTopics) {</span>
+<span class="diff-add">+    Services.obs.addObserver(refresh, topic);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+  win.addEventListener("activate", refresh);</span>
+<span class="diff-add">+  win.addEventListener(</span>
+<span class="diff-add">+    "unload",</span>
+<span class="diff-add">+    () =&gt; {</span>
+<span class="diff-add">+      for (const topic of refreshTopics) {</span>
+<span class="diff-add">+        Services.obs.removeObserver(refresh, topic);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      win.clearTimeout(timeout);</span>
+<span class="diff-add">+    },</span>
+<span class="diff-add">+    { once: true }</span>
+<span class="diff-add">+  );</span>
+<span class="diff-add">+}</span></code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/jar.mn"><code>jar.mn</code></a></h4>
+<p>Packages the bookmark and clock modules as part of the browser chrome.</p>
+<details><summary>View patch for jar.mn</summary><pre><code>@@ -15,6 +15,8 @@ browser.jar:
+    content/browser/tabbrowser/tab.mjs                     (content/tab.mjs)
+    content/browser/tabbrowser/tab-context-menu.mjs        (content/tab-context-menu.mjs)
+    content/browser/tabbrowser/tab-bar-visibility.mjs      (content/tab-bar-visibility.mjs)
+<span class="diff-add">+   content/browser/tabbrowser/workspace-clock.mjs         (content/workspace-clock.mjs)</span>
+<span class="diff-add">+   content/browser/tabbrowser/workspace-quick-access.mjs  (content/workspace-quick-access.mjs)</span>
+    content/browser/tabbrowser/tab-groups-list.mjs         (content/tab-groups-list.mjs)
+    content/browser/tabbrowser/tab-hover-preview.mjs       (content/tab-hover-preview.mjs)
+    content/browser/tabbrowser/tabgroup.mjs                (content/tabgroup.mjs)</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/locales/en-US/browser/tabbrowser.ftl"><code>tabbrowser.ftl</code></a></h4>
+<p>Adds the accessible name for the quick-access bookmark group.</p>
+<details><summary>View patch for tabbrowser.ftl</summary><pre><code>@@ -37,6 +37,9 @@ tabbrowser-workspace-close-tab =
+     .aria-label = { tabbrowser-manager-close-tab.tooltiptext }
+     .title = { tabbrowser-manager-close-tab.tooltiptext }
+ 
+<span class="diff-add">+tabbrowser-workspace-quick-access =</span>
+<span class="diff-add">+    .aria-label = Quick access bookmarks</span>
+<span class="diff-add">+</span>
+ ## Tooltips for tab audio control
+ ## Variables:
+ ##   $tabCount (Number): The number of tabs that will be affected.</code></pre></details>
+</section>
+<h3>Regression coverage</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js"><code>browser_tab_workspace.js</code></a></h4>
+<p>Checks bookmark filtering, order, live updates, keyboard activation, and overflow, plus clock formatting, wake refresh, shared colors, and fullscreen visibility.</p>
+<details><summary>View patch for browser_tab_workspace.js</summary><pre><code>@@ -29,9 +29,11 @@ add_task(async function test_WorkspaceBottomTabs() {
+   });
+   const win = await BrowserTestUtils.openNewBrowserWindow();
+   const { document, gBrowser: tabbrowser } = win;
+<span class="diff-add">+  const bar = document.getElementById("workspace-bottom-bar");</span>
+<span class="diff-add">+  const clock = document.getElementById("workspace-clock");</span>
+   const strip = document.getElementById("TabsToolbar");
+   const bottomIsVisible = () =&gt; {
+<span class="diff-remove">-    const { bottom, height, left, right } = strip.getBoundingClientRect();</span>
+<span class="diff-add">+    const { bottom, height, left, right } = bar.getBoundingClientRect();</span>
+     return (
+       height &gt; 0 &amp;&amp;
+       Math.abs(bottom - win.innerHeight) &lt; 1 &amp;&amp;
+@@ -43,7 +45,9 @@ add_task(async function test_WorkspaceBottomTabs() {
+   try {
+     const first = tabbrowser.selectedTab;
+     Assert.equal(tabbrowser.visibleTabs.length, 1, "The workspace has one tab");
+<span class="diff-remove">-    Assert.ok(bottomIsVisible(), "A single tab has a full-width bottom strip");</span>
+<span class="diff-add">+    Assert.ok(bottomIsVisible(), "A single tab has a full-width bottom bar");</span>
+<span class="diff-add">+    Assert.ok(bar.contains(strip), "The bottom bar contains the native strip");</span>
+<span class="diff-add">+    Assert.ok(clock.value, "The clock is populated with one tab");</span>
+     Assert.ok(strip.contains(first), "The tab is in the horizontal strip");
+     Assert.ok(!tabbrowser.tabContainer.verticalMode, "Tabs stay horizontal");
+     Assert.ok(
+@@ -121,23 +125,239 @@ add_task(async function test_WorkspaceBottomTabs() {
+       root.hasAttribute("inDOMFullscreen")
+     );
+     Assert.equal(
+<span class="diff-remove">-      win.getComputedStyle(strip).visibility,</span>
+<span class="diff-add">+      win.getComputedStyle(bar).visibility,</span>
+       "collapse",
+<span class="diff-remove">-      "Page fullscreen hides the bottom strip"</span>
+<span class="diff-add">+      "Page fullscreen hides the bottom bar"</span>
+     );
+<span class="diff-add">+    Assert.equal(win.getComputedStyle(clock).visibility, "collapse");</span>
+     await SpecialPowers.spawn(browser, [], () =&gt;
+       content.document.exitFullscreen()
+     );
+     await TestUtils.waitForCondition(
+       () =&gt; !root.hasAttribute("inDOMFullscreen")
+     );
+<span class="diff-remove">-    Assert.ok(bottomIsVisible(), "Exiting page fullscreen restores the strip");</span>
+<span class="diff-add">+    Assert.ok(bottomIsVisible(), "Exiting page fullscreen restores the bar");</span>
+   } finally {
+     await BrowserTestUtils.closeWindow(win);
+     await SpecialPowers.popPrefEnv();
+   }
+ });
+ 
+<span class="diff-add">+add_task(async function test_WorkspaceClock() {</span>
+<span class="diff-add">+  const win = await BrowserTestUtils.openNewBrowserWindow();</span>
+<span class="diff-add">+  const bar = win.document.getElementById("workspace-bottom-bar");</span>
+<span class="diff-add">+  const clock = win.document.getElementById("workspace-clock");</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    for (const pattern of ["h:mm a", "HH:mm"]) {</span>
+<span class="diff-add">+      await SpecialPowers.pushPrefEnv({</span>
+<span class="diff-add">+        set: [["intl.date_time.pattern_override.time_short", pattern]],</span>
+<span class="diff-add">+      });</span>
+<span class="diff-add">+      try {</span>
+<span class="diff-add">+        clock.value = "";</span>
+<span class="diff-add">+        const beforeWake = new Date();</span>
+<span class="diff-add">+        Services.obs.notifyObservers(null, "wake_notification");</span>
+<span class="diff-add">+        const wakeTimes = [beforeWake, new Date()];</span>
+<span class="diff-add">+        const timeFormat = new Services.intl.DateTimeFormat(undefined, {</span>
+<span class="diff-add">+          timeStyle: "short",</span>
+<span class="diff-add">+        });</span>
+<span class="diff-add">+        const dateFormat = new Services.intl.DateTimeFormat(undefined, {</span>
+<span class="diff-add">+          dateStyle: "full",</span>
+<span class="diff-add">+        });</span>
+<span class="diff-add">+        Assert.ok(</span>
+<span class="diff-add">+          wakeTimes.some(date =&gt; clock.value === timeFormat.format(date)),</span>
+<span class="diff-add">+          `The clock follows the configured ${pattern} format after wake`</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+        Assert.ok(</span>
+<span class="diff-add">+          wakeTimes.some(</span>
+<span class="diff-add">+            date =&gt;</span>
+<span class="diff-add">+              clock.getAttribute("tooltiptext") === dateFormat.format(date)</span>
+<span class="diff-add">+          ),</span>
+<span class="diff-add">+          "The clock tooltip shows the full date"</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+      } finally {</span>
+<span class="diff-add">+        await SpecialPowers.popPrefEnv();</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    win.resizeTo(640, 480);</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt; win.outerWidth &lt;= 640);</span>
+<span class="diff-add">+    await BrowserTestUtils.overflowTabs(null, win);</span>
+<span class="diff-add">+    const strip = win.document.getElementById("TabsToolbar");</span>
+<span class="diff-add">+    const clockRect = clock.getBoundingClientRect();</span>
+<span class="diff-add">+    Assert.greater(clockRect.width, 0, "The clock stays visible with overflow");</span>
+<span class="diff-add">+    Assert.lessOrEqual(</span>
+<span class="diff-add">+      strip.getBoundingClientRect().right,</span>
+<span class="diff-add">+      clockRect.left,</span>
+<span class="diff-add">+      "The overflowing strip leaves room for the clock"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.lessOrEqual(</span>
+<span class="diff-add">+      clockRect.right,</span>
+<span class="diff-add">+      win.innerWidth,</span>
+<span class="diff-add">+      "The clock stays inside the window"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    Assert.equal(win.getComputedStyle(bar).backgroundColor, "rgb(25, 25, 25)");</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      win.getComputedStyle(strip).backgroundColor,</span>
+<span class="diff-add">+      win.getComputedStyle(bar).backgroundColor,</span>
+<span class="diff-add">+      "The tab toolbar shares the bottom bar's background"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    win.browsingContext.forcedColorsOverride = "active";</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; win.matchMedia("(forced-colors: active)").matches</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.notEqual(</span>
+<span class="diff-add">+      win.getComputedStyle(bar).backgroundColor,</span>
+<span class="diff-add">+      "rgb(25, 25, 25)",</span>
+<span class="diff-add">+      "The bar uses the forced-colors palette"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      win.getComputedStyle(strip).backgroundColor,</span>
+<span class="diff-add">+      win.getComputedStyle(bar).backgroundColor,</span>
+<span class="diff-add">+      "The tab toolbar shares the bar's forced-colors background"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      win.getComputedStyle(clock).color,</span>
+<span class="diff-add">+      win.getComputedStyle(bar).color,</span>
+<span class="diff-add">+      "The clock uses the bar's forced-colors foreground"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    await BrowserTestUtils.closeWindow(win);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+});</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+add_task(async function test_WorkspaceQuickAccess() {</span>
+<span class="diff-add">+  const win = await BrowserTestUtils.openNewBrowserWindow();</span>
+<span class="diff-add">+  const { bookmarks } = PlacesUtils;</span>
+<span class="diff-add">+  const strip = win.document.getElementById("workspace-quick-access");</span>
+<span class="diff-add">+  const tabs = win.document.getElementById("TabsToolbar");</span>
+<span class="diff-add">+  const clock = win.document.getElementById("workspace-clock");</span>
+<span class="diff-add">+  const title = "peak-quick-access";</span>
+<span class="diff-add">+  const firstUrl = "https://example.com/?workspace-quick-access";</span>
+<span class="diff-add">+  const secondUrl = "https://example.org/?workspace-quick-access";</span>
+<span class="diff-add">+  let folder;</span>
+<span class="diff-add">+  let outside;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  const urls = () =&gt; Array.from(strip.children, button =&gt; button.dataset.url);</span>
+<span class="diff-add">+  const waitForUrls = expected =&gt;</span>
+<span class="diff-add">+    TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; JSON.stringify(urls()) === JSON.stringify(expected),</span>
+<span class="diff-add">+      `Quick access shows ${expected.join(", ")}`</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      strip.getBoundingClientRect().width,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "No folder takes no space"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    folder = await bookmarks.insert({</span>
+<span class="diff-add">+      parentGuid: bookmarks.toolbarGuid,</span>
+<span class="diff-add">+      type: bookmarks.TYPE_FOLDER,</span>
+<span class="diff-add">+      title,</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    outside = await bookmarks.insert({</span>
+<span class="diff-add">+      parentGuid: bookmarks.toolbarGuid,</span>
+<span class="diff-add">+      url: "https://example.net/?outside-workspace-quick-access",</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    const [first, second] = await bookmarks.insertTree({</span>
+<span class="diff-add">+      guid: folder.guid,</span>
+<span class="diff-add">+      children: [</span>
+<span class="diff-add">+        { title: "First site", url: firstUrl },</span>
+<span class="diff-add">+        { title: "Second site", url: secondUrl },</span>
+<span class="diff-add">+        { type: bookmarks.TYPE_SEPARATOR },</span>
+<span class="diff-add">+        {</span>
+<span class="diff-add">+          type: bookmarks.TYPE_FOLDER,</span>
+<span class="diff-add">+          title: "Nested",</span>
+<span class="diff-add">+          children: [{ url: "https://example.net/?nested-quick-access" }],</span>
+<span class="diff-add">+        },</span>
+<span class="diff-add">+      ],</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    await waitForUrls([firstUrl, secondUrl]);</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      strip.firstElementChild.getAttribute("image"),</span>
+<span class="diff-add">+      `page-icon:${firstUrl}`</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      !strip.firstElementChild.hasAttribute("label"),</span>
+<span class="diff-add">+      "The icon has no visible text"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      strip.firstElementChild.getAttribute("aria-label"),</span>
+<span class="diff-add">+      "First site"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      strip.firstElementChild.getAttribute("tooltiptext"),</span>
+<span class="diff-add">+      "First site"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await bookmarks.update({ guid: second.guid, index: 0 });</span>
+<span class="diff-add">+    await waitForUrls([secondUrl, firstUrl]);</span>
+<span class="diff-add">+    await bookmarks.remove(second.guid);</span>
+<span class="diff-add">+    await waitForUrls([firstUrl]);</span>
+<span class="diff-add">+    await bookmarks.update({ guid: first.guid, title: "Renamed site" });</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt;</span>
+<span class="diff-add">+        strip.firstElementChild.getAttribute("aria-label") === "Renamed site"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await bookmarks.update({ guid: folder.guid, title: "Other folder" });</span>
+<span class="diff-add">+    await waitForUrls([]);</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      strip.getBoundingClientRect().width,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "An empty strip takes no space"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await bookmarks.update({ guid: folder.guid, title });</span>
+<span class="diff-add">+    await waitForUrls([firstUrl]);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await SimpleTest.promiseFocus(win);</span>
+<span class="diff-add">+    strip.firstElementChild.focus();</span>
+<span class="diff-add">+    Assert.equal(win.document.activeElement, strip.firstElementChild);</span>
+<span class="diff-add">+    const opened = BrowserTestUtils.waitForNewTab(win.gBrowser, firstUrl);</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_Enter", {}, win);</span>
+<span class="diff-add">+    const tab = await opened;</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      win.gBrowser.selectedTab,</span>
+<span class="diff-add">+      tab,</span>
+<span class="diff-add">+      "Keyboard activation opens a foreground tab"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    win.resizeTo(640, 480);</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt; win.outerWidth &lt;= 640);</span>
+<span class="diff-add">+    await bookmarks.insertTree({</span>
+<span class="diff-add">+      guid: folder.guid,</span>
+<span class="diff-add">+      children: Array.from({ length: 16 }, (_, index) =&gt; ({</span>
+<span class="diff-add">+        url: `https://example.org/?quick-access=${index}`,</span>
+<span class="diff-add">+      })),</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt; strip.overflowing);</span>
+<span class="diff-add">+    Assert.lessOrEqual(</span>
+<span class="diff-add">+      strip.getBoundingClientRect().right,</span>
+<span class="diff-add">+      tabs.getBoundingClientRect().left,</span>
+<span class="diff-add">+      "The bookmark scroller leaves room for tabs"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.lessOrEqual(</span>
+<span class="diff-add">+      tabs.getBoundingClientRect().right,</span>
+<span class="diff-add">+      clock.getBoundingClientRect().left,</span>
+<span class="diff-add">+      "The tab strip leaves room for the clock"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const fullscreen = BrowserTestUtils.waitForEvent(win, "fullscreen");</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_F11", {}, win);</span>
+<span class="diff-add">+    await fullscreen;</span>
+<span class="diff-add">+    Assert.ok(win.fullScreen, "F11 enters browser fullscreen");</span>
+<span class="diff-add">+    Assert.equal(win.getComputedStyle(strip).visibility, "visible");</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    await BrowserTestUtils.closeWindow(win);</span>
+<span class="diff-add">+    if (folder) {</span>
+<span class="diff-add">+      await bookmarks.remove(folder.guid);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    if (outside) {</span>
+<span class="diff-add">+      await bookmarks.remove(outside.guid);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+});</span>
+<span class="diff-add">+</span>
+ add_task(async function test_WorkspacePanelActivationAndDrag() {
+   await SpecialPowers.pushPrefEnv({
+     set: [
+@@ -348,16 +568,16 @@ add_task(async function test_WorkspacePanelActivationAndDrag() {
+         fullscreen,
+         "F11 toggles browser fullscreen"
+       );
+<span class="diff-remove">-      const strip = win.document.getElementById("TabsToolbar");</span>
+<span class="diff-add">+      const bar = win.document.getElementById("workspace-bottom-bar");</span>
+       Assert.equal(
+<span class="diff-remove">-        win.getComputedStyle(strip).visibility,</span>
+<span class="diff-add">+        win.getComputedStyle(bar).visibility,</span>
+         "visible",
+<span class="diff-remove">-        "The bottom strip stays visible on entering and exiting F11"</span>
+<span class="diff-add">+        "The bottom bar stays visible on entering and exiting F11"</span>
+       );
+       Assert.less(
+<span class="diff-remove">-        Math.abs(strip.getBoundingClientRect().bottom - win.innerHeight),</span>
+<span class="diff-add">+        Math.abs(bar.getBoundingClientRect().bottom - win.innerHeight),</span>
+         1,
+<span class="diff-remove">-        "The tab strip stays at the bottom"</span>
+<span class="diff-add">+        "The bar stays at the bottom"</span>
+       );
+       await assertLive();
+     }</code></pre></details>
+</section>
+<h2>Verification</h2>
+<p>Five Linux browser mochitests reported 284 expected results and zero unexpected results. The <a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js"><code>browser_tab_workspace.js</code></a> test covers bookmark filtering, order, live updates, keyboard activation, overflow, clock formatting and refresh, shared colors, and fullscreen visibility.</p>
+<pre><code>./mach mochitest --headless browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js</code></pre>

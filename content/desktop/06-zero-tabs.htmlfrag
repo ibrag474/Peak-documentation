@@ -1,0 +1,1441 @@
+<header>
+<h1>Keep Peak open with zero tabs</h1>
+<p>Peak Desktop Environment · <code>peak-07-stay-open-with-zero-tabs</code> · based on <code>f7f32811474a</code></p>
+</header>
+<p>Closing the final tab leaves the Peak browser window open on an empty workspace. The address bar takes focus, and the dock stays visible with its clock and any <a href="#custom-dock--quick-access">Quick Access bookmarks</a>.</p>
+<h2>Close the final tab</h2>
+<p>Close the tab from its <a href="#minimize-maximize">window title bar</a>, its dock tab, or <kbd>Ctrl</kbd>+<kbd>W</kbd>. Closing all tabs together also leaves the workspace open. A page that asks for confirmation before leaving can still cancel the close.</p>
+<p>With zero tabs, page commands such as Back, Forward, Reload, and Find are disabled. <kbd>Ctrl</kbd>+<kbd>W</kbd> has no effect in the empty workspace. Use <strong>Close Window</strong> to close the browser window itself.</p>
+<p>Peak workspaces allow zero tabs regardless of <code>browser.tabs.closeWindowWithLastTab</code>. Browser popups keep their own close behavior. If a hidden tab remains open when you close the last visible tab, it stays hidden until selected.</p>
+<h2>Open or restore a tab</h2>
+<ul>
+<li>Click the <strong>+</strong> beside the address bar or press <kbd>Ctrl</kbd>+<kbd>T</kbd> to open a new tab.</li>
+<li>Enter an address or search in the address bar, or click a Quick Access bookmark, to open the destination in the first tab.</li>
+<li>Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> to restore the most recently closed tab when it is available in session history.</li>
+</ul>
+<h2>Try it</h2>
+<p>Quit Peak completely. From the fork's root, rebuild the frontend and relaunch with a fresh startup cache.</p>
+<pre><code>./mach build faster
+MOZ_PURGE_CACHES=1 ./mach run</code></pre>
+<ol>
+<li>Open a web page in the only tab. Close it using the <strong>X</strong> in its title bar. Check that the dock is visible and the address bar has focus.</li>
+<li>Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> to restore the page. Close it again and enter a different address or search. Check that one tab opens and is selected.</li>
+<li>Repeat from an empty workspace using the <strong>+</strong> beside the address bar, <kbd>Ctrl</kbd>+<kbd>T</kbd>, or a Quick Access bookmark.</li>
+<li>Close the last tab and choose <strong>Close Window</strong>. Check that the browser window closes.</li>
+</ol>
+<h2>Code changes</h2>
+<p>The patches show the changes between <code>f7f32811474a</code>, the window-favicon commit, and the Peak-07 tip <code>843ba2c49c3f</code>.</p>
+<h3>Empty workspace and browser controls</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/Tabbrowser.sys.mjs"><code>Tabbrowser.sys.mjs</code></a></h4>
+<p>Closes the final tab through the usual tab teardown, clears the selected tab, browser, and panel, and displays the first new tab in the workspace. Applies the empty-state policy to single closes, bulk closes, and requests from web content.</p>
+<details><summary>View patch for Tabbrowser.sys.mjs</summary><pre><code>@@ -783,14 +783,14 @@ export class Tabbrowser {
+ 
+   #selectedTab = null;
+ 
+<span class="diff-remove">-  /** @type {MozBrowser} */</span>
+<span class="diff-add">+  /** @type {MozBrowser|null} */</span>
+   #selectedBrowser = null;
+ 
+   /**
+    * The selected tab. Setting it calls `setSelectedTab` without a metrics
+    * context.
+    *
+<span class="diff-remove">-   * @returns {MozTabbrowserTab}</span>
+<span class="diff-add">+   * @returns {MozTabbrowserTab|null}</span>
+    */
+   get selectedTab() {
+     return this.#selectedTab;
+@@ -803,7 +803,7 @@ export class Tabbrowser {
+   /**
+    * The browser of the selected tab.
+    *
+<span class="diff-remove">-   * @returns {MozBrowser}</span>
+<span class="diff-add">+   * @returns {MozBrowser|null}</span>
+    */
+   get selectedBrowser() {
+     return this.#selectedBrowser;
+@@ -817,9 +817,10 @@ export class Tabbrowser {
+    */
+   get selectedBrowsers() {
+     const splitViewBrowsers = this.splitViewBrowsers;
+<span class="diff-remove">-    return splitViewBrowsers.length</span>
+<span class="diff-remove">-      ? splitViewBrowsers</span>
+<span class="diff-remove">-      : [this.#selectedBrowser];</span>
+<span class="diff-add">+    if (splitViewBrowsers.length) {</span>
+<span class="diff-add">+      return splitViewBrowsers;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    return this.#selectedBrowser ? [this.#selectedBrowser] : [];</span>
+   }
+ 
+   #setupInitialBrowserAndTab() {
+@@ -1028,7 +1029,7 @@ export class Tabbrowser {
+ 
+     let hbox = this.document.getElementById("userContext-icons");
+ 
+<span class="diff-remove">-    let userContextId = this.selectedBrowser.getAttribute("usercontextid");</span>
+<span class="diff-add">+    let userContextId = this.selectedBrowser?.getAttribute("usercontextid");</span>
+     if (!userContextId) {
+       // The container-creation panel can temporarily reveal this indicator to
+       // use it as its anchor; don't hide it again while that panel is up.
+@@ -1269,7 +1270,9 @@ export class Tabbrowser {
+    * The URI of the page in the selected tab.
+    */
+   get currentURI() {
+<span class="diff-remove">-    return this.selectedBrowser.currentURI;</span>
+<span class="diff-add">+    return this.selectedBrowser</span>
+<span class="diff-add">+      ? this.selectedBrowser.currentURI</span>
+<span class="diff-add">+      : Services.io.newURI("about:blank");</span>
+   }
+ 
+   /**
+@@ -1381,11 +1384,13 @@ export class Tabbrowser {
+    * a load has started since the value was set.
+    */
+   set urlbarOverrideValue(val) {
+<span class="diff-remove">-    this.selectedBrowser.urlbarOverrideValue = val;</span>
+<span class="diff-add">+    if (this.selectedBrowser) {</span>
+<span class="diff-add">+      this.selectedBrowser.urlbarOverrideValue = val;</span>
+<span class="diff-add">+    }</span>
+   }
+ 
+   get urlbarOverrideValue() {
+<span class="diff-remove">-    return this.selectedBrowser.urlbarOverrideValue;</span>
+<span class="diff-add">+    return this.selectedBrowser?.urlbarOverrideValue ?? null;</span>
+   }
+ 
+   #setFindbarData() {
+@@ -2070,6 +2075,7 @@ export class Tabbrowser {
+   #determineContentTitle(browser) {
+     let title = "";
+     if (
+<span class="diff-add">+      !browser ||</span>
+       !lazy.shouldExposeContentTitle ||
+       (lazy.PrivateBrowsingUtils.isWindowPrivate(this.documentGlobal) &amp;&amp;
+         !lazy.shouldExposeContentTitlePbm) ||
+@@ -2184,14 +2190,19 @@ export class Tabbrowser {
+    */
+   updateCurrentBrowser(aForceUpdate) {
+     let newBrowser = this.getBrowserAtIndex(this.tabContainer.selectedIndex);
+<span class="diff-remove">-    if (this.selectedBrowser == newBrowser &amp;&amp; !aForceUpdate) {</span>
+<span class="diff-add">+    if (!newBrowser || (this.selectedBrowser == newBrowser &amp;&amp; !aForceUpdate)) {</span>
+       return;
+     }
+ 
+     let oldBrowser = this.selectedBrowser;
+<span class="diff-add">+    let oldTab = this.selectedTab;</span>
+<span class="diff-add">+    let useAsyncSwitcher =</span>
+<span class="diff-add">+      !!oldBrowser &amp;&amp; this.documentGlobal.gMultiProcessBrowser;</span>
+     // Once the async switcher starts, it's unpredictable when it will touch
+     // the address bar, thus we store its state immediately.
+<span class="diff-remove">-    this.documentGlobal.gURLBar?.saveSelectionStateForBrowser(oldBrowser);</span>
+<span class="diff-add">+    if (oldBrowser) {</span>
+<span class="diff-add">+      this.documentGlobal.gURLBar?.saveSelectionStateForBrowser(oldBrowser);</span>
+<span class="diff-add">+    }</span>
+ 
+     let newTab = this.getTabForBrowser(newBrowser);
+     this.#syncWorkspacePanel(newTab);
+@@ -2209,7 +2220,7 @@ export class Tabbrowser {
+     if (!aForceUpdate) {
+       timerId = Glean.browserTabswitch.update.start();
+ 
+<span class="diff-remove">-      if (this.documentGlobal.gMultiProcessBrowser) {</span>
+<span class="diff-add">+      if (useAsyncSwitcher) {</span>
+         this.#asyncTabSwitching = true;
+         this._getSwitcher().requestTab(newTab);
+         this.#asyncTabSwitching = false;
+@@ -2218,10 +2229,8 @@ export class Tabbrowser {
+       this.document.commandDispatcher.lock();
+     }
+ 
+<span class="diff-remove">-    let oldTab = this.selectedTab;</span>
+<span class="diff-remove">-</span>
+     // Preview mode should not reset the owner
+<span class="diff-remove">-    if (!this.#previewMode &amp;&amp; !oldTab.selected) {</span>
+<span class="diff-add">+    if (!this.#previewMode &amp;&amp; oldTab &amp;&amp; !oldTab.selected) {</span>
+       oldTab.owner = null;
+     }
+ 
+@@ -2233,12 +2242,23 @@ export class Tabbrowser {
+     }
+     this.#lastRelatedTabMap = new WeakMap();
+ 
+<span class="diff-remove">-    if (!this.documentGlobal.gMultiProcessBrowser) {</span>
+<span class="diff-remove">-      oldBrowser.removeAttribute("primary");</span>
+<span class="diff-remove">-      oldBrowser.docShellIsActive =</span>
+<span class="diff-remove">-        this.isBrowserInVisibleWorkspace(oldBrowser);</span>
+<span class="diff-add">+    if (!useAsyncSwitcher) {</span>
+<span class="diff-add">+      if (oldBrowser) {</span>
+<span class="diff-add">+        oldBrowser.removeAttribute("primary");</span>
+<span class="diff-add">+        oldBrowser.docShellIsActive =</span>
+<span class="diff-add">+          this.isBrowserInVisibleWorkspace(oldBrowser);</span>
+<span class="diff-add">+      }</span>
+       newBrowser.setAttribute("primary", "true");
+       newBrowser.docShellIsActive = !this.document.hidden;
+<span class="diff-add">+      if (!oldTab) {</span>
+<span class="diff-add">+        // The first tab has no previous panel for the async switcher to keep visible.</span>
+<span class="diff-add">+        let panel = this.getPanel(newBrowser);</span>
+<span class="diff-add">+        this.tabpanels.updateSelectedIndex(</span>
+<span class="diff-add">+          Array.prototype.indexOf.call(this.tabpanels.children, panel)</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+        newTab._visuallySelected = true;</span>
+<span class="diff-add">+        this.documentGlobal.XULBrowserWindow.setWorkspaceEmpty(false);</span>
+<span class="diff-add">+      }</span>
+     }
+ 
+     this.#selectedBrowser = newBrowser;
+@@ -2250,7 +2270,7 @@ export class Tabbrowser {
+     this.#updateVisibleNotificationBox(newBrowser);
+ 
+     let oldBrowserPopupsBlocked =
+<span class="diff-remove">-      oldBrowser.popupAndRedirectBlocker.getBlockedPopupCount();</span>
+<span class="diff-add">+      oldBrowser?.popupAndRedirectBlocker.getBlockedPopupCount() ?? 0;</span>
+     let newBrowserPopupsBlocked =
+       newBrowser.popupAndRedirectBlocker.getBlockedPopupCount();
+     if (oldBrowserPopupsBlocked != newBrowserPopupsBlocked) {
+@@ -2258,7 +2278,7 @@ export class Tabbrowser {
+     }
+ 
+     let oldBrowserRedirectBlocked =
+<span class="diff-remove">-      oldBrowser.popupAndRedirectBlocker.isRedirectBlocked();</span>
+<span class="diff-add">+      oldBrowser?.popupAndRedirectBlocker.isRedirectBlocked() ?? false;</span>
+     let newBrowserRedirectBlocked =
+       newBrowser.popupAndRedirectBlocker.isRedirectBlocked();
+     if (oldBrowserRedirectBlocked != newBrowserRedirectBlocked) {
+@@ -2314,11 +2334,11 @@ export class Tabbrowser {
+     if (!this.#previewMode) {
+       newTab.recordTimeFromUnloadToReload();
+       newTab.updateLastAccessed();
+<span class="diff-remove">-      oldTab.updateLastAccessed();</span>
+<span class="diff-add">+      oldTab?.updateLastAccessed();</span>
+       // if this is the foreground window, update the last-seen timestamps.
+       if (this.documentGlobal == lazy.BrowserWindowTracker.getTopWindow()) {
+         newTab.updateLastSeenActive();
+<span class="diff-remove">-        oldTab.updateLastSeenActive();</span>
+<span class="diff-add">+        oldTab?.updateLastSeenActive();</span>
+       }
+ 
+       let oldFindBar = Tabbrowser.#findBars.get(oldTab);
+@@ -2398,22 +2418,25 @@ export class Tabbrowser {
+       newTab.dispatchEvent(event);
+ 
+       // Check if switched repeatedly between tabs in the last minute
+<span class="diff-remove">-      this.#checkIfShouldTriggerTabSelectMessage(oldTab, newTab);</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-      this._tabAttrModified(oldTab, ["selected"]);</span>
+<span class="diff-add">+      if (oldTab) {</span>
+<span class="diff-add">+        this.#checkIfShouldTriggerTabSelectMessage(oldTab, newTab);</span>
+<span class="diff-add">+        this._tabAttrModified(oldTab, ["selected"]);</span>
+<span class="diff-add">+      }</span>
+       this._tabAttrModified(newTab, ["selected"]);
+ 
+       this.#startMultiSelectChange();
+       this.#multiSelectChangeSelected = true;
+       this.clearMultiSelectedTabs();
+<span class="diff-remove">-      if (this.#multiSelectChangeAdditions.size) {</span>
+<span class="diff-add">+      if (oldTab &amp;&amp; this.#multiSelectChangeAdditions.size) {</span>
+         // Some tab has been multiselected just before switching tabs.
+         // The tab that was selected at that point should also be multiselected.
+         this.addToMultiSelectedTabs(oldTab);
+       }
+ 
+<span class="diff-remove">-      if (!this.documentGlobal.gMultiProcessBrowser) {</span>
+<span class="diff-remove">-        this._adjustFocusBeforeTabSwitch(oldTab, newTab);</span>
+<span class="diff-add">+      if (!useAsyncSwitcher) {</span>
+<span class="diff-add">+        if (oldTab) {</span>
+<span class="diff-add">+          this._adjustFocusBeforeTabSwitch(oldTab, newTab);</span>
+<span class="diff-add">+        }</span>
+         this._adjustFocusAfterTabSwitch(newTab);
+       }
+ 
+@@ -2422,7 +2445,7 @@ export class Tabbrowser {
+       // sync, notify it as if focus changed. Alternatively, if there is no
+       // force update but the load context is not using remote tabs, there
+       // can be a focus change due to the _adjustFocus above.
+<span class="diff-remove">-      if (aForceUpdate || !this.documentGlobal.gMultiProcessBrowser) {</span>
+<span class="diff-add">+      if (aForceUpdate || !useAsyncSwitcher) {</span>
+         this.documentGlobal.gURLBar.afterTabSwitchFocusChange();
+       }
+     }
+@@ -2433,10 +2456,10 @@ export class Tabbrowser {
+     // Enable touch events to start a native dragging
+     // session to allow the user to easily drag the selected tab.
+     // This is currently only supported on Windows.
+<span class="diff-remove">-    oldTab.removeAttribute("touchdownstartsdrag");</span>
+<span class="diff-add">+    oldTab?.removeAttribute("touchdownstartsdrag");</span>
+     newTab.setAttribute("touchdownstartsdrag", "true");
+ 
+<span class="diff-remove">-    if (!this.documentGlobal.gMultiProcessBrowser) {</span>
+<span class="diff-add">+    if (!useAsyncSwitcher) {</span>
+       this.document.commandDispatcher.unlock();
+ 
+       let event = new this.documentGlobal.CustomEvent("TabSwitchDone", {
+@@ -4220,7 +4243,7 @@ export class Tabbrowser {
+     ownerTab ??= inBackground ? null : this.selectedTab;
+ 
+     // if we're adding tabs, we're past interrupt mode, ditch the owner
+<span class="diff-remove">-    if (this.selectedTab.owner) {</span>
+<span class="diff-add">+    if (this.selectedTab?.owner) {</span>
+       this.selectedTab.owner = null;
+     }
+ 
+@@ -4431,7 +4454,7 @@ export class Tabbrowser {
+ 
+     this.documentGlobal.gSharedTabWarning.tabAdded(t);
+ 
+<span class="diff-remove">-    if (!inBackground) {</span>
+<span class="diff-add">+    if (!inBackground || (insertTab &amp;&amp; !this.selectedTab)) {</span>
+       this.selectedTab = t;
+     }
+     return t;
+@@ -5543,6 +5566,7 @@ export class Tabbrowser {
+       // the logic for both horizontal and vertical tabs in bug 1910097.
+       if (
+         select &amp;&amp;
+<span class="diff-add">+        this.selectedTab &amp;&amp;</span>
+         this.selectedTab.userContextId == userContextId &amp;&amp;
+         !lazy.SessionStore.isTabRestoring(this.selectedTab) &amp;&amp;
+         !this.tabContainer.verticalMode
+@@ -6734,6 +6758,7 @@ export class Tabbrowser {
+     // When 'closeWindowWithLastTab' pref is enabled, closing all tabs
+     // can be considered equivalent to closing the window.
+     if (
+<span class="diff-add">+      !this.#workspaceEnabled &amp;&amp;</span>
+       this.tabs.length == tabs.length &amp;&amp;
+       (closeWindowWithLastTab ??
+         Services.prefs.getBoolPref("browser.tabs.closeWindowWithLastTab"))
+@@ -6867,7 +6892,9 @@ export class Tabbrowser {
+    *   Passed on to `removeTab`.
+    */
+   removeCurrentTab(options) {
+<span class="diff-remove">-    this.removeTab(this.selectedTab, options);</span>
+<span class="diff-add">+    if (this.selectedTab) {</span>
+<span class="diff-add">+      this.removeTab(this.selectedTab, options);</span>
+<span class="diff-add">+    }</span>
+   }
+ 
+   /**
+@@ -7080,8 +7107,9 @@ export class Tabbrowser {
+    */
+   get #shouldCloseWindowWithLastTab() {
+     return (
+<span class="diff-remove">-      !this.documentGlobal.toolbar.visible ||</span>
+<span class="diff-remove">-      Services.prefs.getBoolPref("browser.tabs.closeWindowWithLastTab")</span>
+<span class="diff-add">+      !this.#workspaceEnabled &amp;&amp;</span>
+<span class="diff-add">+      (!this.documentGlobal.toolbar.visible ||</span>
+<span class="diff-add">+        Services.prefs.getBoolPref("browser.tabs.closeWindowWithLastTab"))</span>
+     );
+   }
+ 
+@@ -7239,7 +7267,7 @@ export class Tabbrowser {
+ 
+     var closeWindow = false;
+     var newTab = false;
+<span class="diff-remove">-    if (this.#isLastTabInWindow(aTab)) {</span>
+<span class="diff-add">+    if (!this.#workspaceEnabled &amp;&amp; this.#isLastTabInWindow(aTab)) {</span>
+       closeWindow =
+         closeWindowWithLastTab ?? this.#shouldCloseWindowWithLastTab;
+ 
+@@ -7429,6 +7457,11 @@ export class Tabbrowser {
+     // update the UI early for responsiveness
+     aTab.collapsed = true;
+     this.#blurTab(aTab);
+<span class="diff-add">+    let entersEmptyWorkspace =</span>
+<span class="diff-add">+      this.#workspaceEnabled &amp;&amp; this.selectedTab == aTab;</span>
+<span class="diff-add">+    if (entersEmptyWorkspace) {</span>
+<span class="diff-add">+      this.#clearWorkspaceSelection();</span>
+<span class="diff-add">+    }</span>
+ 
+     this._removingTabs.delete(aTab);
+ 
+@@ -7484,7 +7517,9 @@ export class Tabbrowser {
+     }
+ 
+     // update tab positional properties and attributes
+<span class="diff-remove">-    this.selectedTab._selected = true;</span>
+<span class="diff-add">+    if (this.selectedTab) {</span>
+<span class="diff-add">+      this.selectedTab._selected = true;</span>
+<span class="diff-add">+    }</span>
+ 
+     // Removing the panel requires fixing up selectedPanel immediately
+     // (see below), which would be hindered by the potentially expensive
+@@ -7515,6 +7550,15 @@ export class Tabbrowser {
+ 
+     panel.remove();
+ 
+<span class="diff-add">+    if (entersEmptyWorkspace &amp;&amp; !this.selectedTab &amp;&amp; !this.#windowIsClosing) {</span>
+<span class="diff-add">+      this.#updateWorkspace();</span>
+<span class="diff-add">+      this.#updateUserContextUIIndicator();</span>
+<span class="diff-add">+      this.documentGlobal.gPermissionPanel.updateSharingIndicator();</span>
+<span class="diff-add">+      this.updateTitlebar();</span>
+<span class="diff-add">+      this.documentGlobal.XULBrowserWindow.setWorkspaceEmpty(true);</span>
+<span class="diff-add">+      this.documentGlobal.gURLBar.select();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+     // closeWindow might wait an arbitrary length of time if we're supposed
+     // to warn about closing the window, so we'll just stop the tab close
+     // stopwatches here instead.
+@@ -7791,6 +7835,20 @@ export class Tabbrowser {
+     this.selectedTab = this._findTabToBlurTo(aTab);
+   }
+ 
+<span class="diff-add">+  #clearWorkspaceSelection() {</span>
+<span class="diff-add">+    if (this._switcher) {</span>
+<span class="diff-add">+      this._switcher.destroy();</span>
+<span class="diff-add">+      this.document.commandDispatcher.unlock();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    this.tabpanels.removeAttribute("pendingpaint");</span>
+<span class="diff-add">+    this.tabpanels.clearSelectedPanel();</span>
+<span class="diff-add">+    this.tabbox.setAttribute("selectedIndex", -1);</span>
+<span class="diff-add">+    this.tabContainer.removeAttribute("value");</span>
+<span class="diff-add">+    this.#selectedTab = null;</span>
+<span class="diff-add">+    this.#selectedBrowser = null;</span>
+<span class="diff-add">+    this._isBusy = false;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   /**
+    * Swaps the browsers of two tabs, then closes the other tab.
+    *
+@@ -8615,7 +8673,9 @@ export class Tabbrowser {
+     // correct, and if we are in the midst of a tab switch, then the async
+     // tab switcher will set the visually selected tab once the tab switch
+     // has completed.
+<span class="diff-remove">-    this.selectedTab._selected = true;</span>
+<span class="diff-add">+    if (this.selectedTab) {</span>
+<span class="diff-add">+      this.selectedTab._selected = true;</span>
+<span class="diff-add">+    }</span>
+   }
+ 
+   /**
+@@ -9627,7 +9687,7 @@ export class Tabbrowser {
+ 
+   /**
+    * The selected tab and the visible multiselected tabs, in tab strip order.
+<span class="diff-remove">-   * It's never empty; without multiselection, it holds the selected tab.</span>
+<span class="diff-add">+   * Without multiselection, it holds the selected tab if there is one.</span>
+    * Setting it selects the first of the given tabs and multiselects the rest,
+    * replacing the current multiselection.
+    *
+@@ -9635,6 +9695,9 @@ export class Tabbrowser {
+    */
+   get selectedTabs() {
+     let { selectedTab } = this;
+<span class="diff-add">+    if (!selectedTab) {</span>
+<span class="diff-add">+      return [];</span>
+<span class="diff-add">+    }</span>
+     let tabs = ChromeUtils.nondeterministicGetWeakSetKeys(
+       this.#multiSelectedTabsSet
+     ).filter(Tabbrowser.#mayTabBeMultiselected);
+@@ -9911,7 +9974,7 @@ export class Tabbrowser {
+     }
+ 
+     // Skip if chrome code has cancelled this or keyboard lock prevented
+<span class="diff-remove">-    if (aEvent.defaultPrevented) {</span>
+<span class="diff-add">+    if (aEvent.defaultPrevented || !this.selectedTab) {</span>
+       return;
+     }
+ 
+@@ -10754,11 +10817,11 @@ export class Tabbrowser {
+   }
+ 
+   on_activate() {
+<span class="diff-remove">-    this.selectedTab.updateLastSeenActive();</span>
+<span class="diff-add">+    this.selectedTab?.updateLastSeenActive();</span>
+   }
+ 
+   on_deactivate() {
+<span class="diff-remove">-    this.selectedTab.updateLastSeenActive();</span>
+<span class="diff-add">+    this.selectedTab?.updateLastSeenActive();</span>
+   }
+ 
+   on_change() {</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/toolkit/content/widgets/tabbox.js"><code>tabbox.js</code></a></h4>
+<p>Clears the deck's selected panel and resets its index when the final tab closes.</p>
+<details><summary>View patch for tabbox.js</summary><pre><code>@@ -265,6 +265,11 @@
+     get selectedPanel() {
+       return this._selectedPanel;
+     }
+<span class="diff-add">+</span>
+<span class="diff-add">+    clearSelectedPanel() {</span>
+<span class="diff-add">+      this._selectedPanel = null;</span>
+<span class="diff-add">+      this.updateSelectedIndex(-1);</span>
+<span class="diff-add">+    }</span>
+   }
+ 
+   customElements.define("deck", MozDeck);</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tabs.mjs"><code>tabs.mjs</code></a></h4>
+<p>Handles the first TabSelect event when there is no previous tab.</p>
+<details><summary>View patch for tabs.mjs</summary><pre><code>@@ -297,7 +297,7 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
+ 
+     // In some cases (e.g. by selecting a tab in a collapsed tab group),
+     // changing the selected tab may cause a tab to appear/disappear.
+<span class="diff-remove">-    if (previousTab.group?.collapsed || newTab.group?.collapsed) {</span>
+<span class="diff-add">+    if (previousTab?.group?.collapsed || newTab.group?.collapsed) {</span>
+       this._invalidateCachedVisibleTabs();
+     }
+     this._handleTabSelect();</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/base/content/browser-commands.js"><code>browser-commands.js</code></a></h4>
+<p>Makes the Close Tab command safe to invoke with an empty workspace.</p>
+<details><summary>View patch for browser-commands.js</summary><pre><code>@@ -368,6 +368,10 @@ var BrowserCommands = {
+       return;
+     }
+ 
+<span class="diff-add">+    if (!gBrowser.selectedTab) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+     // In a multi-select context, close all selected tabs
+     // pinned tabs excluded if closed using keyboard
+     if (gBrowser.multiSelectedTabsCount) {
+@@ -398,7 +402,6 @@ var BrowserCommands = {
+       return;
+     }
+ 
+<span class="diff-remove">-    // If the current tab is the last one, this will close the window.</span>
+     gBrowser.removeCurrentTab({
+       animate: true,
+       metricsContext: gBrowser.TabMetrics.userTriggeredContext(</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/base/content/browser.js"><code>browser.js</code></a></h4>
+<p>Disables page commands, clears loading and location indicators, dismisses page popups, and restores normal command handling when a new tab opens.</p>
+<details><summary>View patch for browser.js</summary><pre><code>@@ -447,7 +447,7 @@ ChromeUtils.defineLazyGetter(this, "PopupNotifications", () =&gt; {
+       return (
+         (urlBarEdited &amp;&amp; gURLBar.focused) ||
+         (gURLBar.getAttribute("pageproxystate") != "valid" &amp;&amp;
+<span class="diff-remove">-          gBrowser.selectedBrowser.awaitingSetURI) ||</span>
+<span class="diff-add">+          gBrowser.selectedBrowser?.awaitingSetURI) ||</span>
+         shouldSuppressPopupNotifications()
+       );
+     };
+@@ -612,7 +612,7 @@ XPCOMUtils.defineLazyPreferenceGetter(
+   "print.enabled",
+   false,
+   (aPref, aOldVal, aNewVal) =&gt; {
+<span class="diff-remove">-    updatePrintCommands(aNewVal);</span>
+<span class="diff-add">+    updatePrintCommands(aNewVal &amp;&amp; !!gBrowser?.selectedTab);</span>
+   }
+ );
+ 
+@@ -755,7 +755,7 @@ function shouldSuppressPopupNotifications() {
+   // don't cover up the prompt.
+   return (
+     window.windowState == window.STATE_MINIMIZED ||
+<span class="diff-remove">-    gBrowser?.selectedBrowser.hasAttribute("tabDialogShowing") ||</span>
+<span class="diff-add">+    gBrowser?.selectedBrowser?.hasAttribute("tabDialogShowing") ||</span>
+     gDialogBox?.isOpen ||
+     WindowLock.isWindowLocked(window)
+   );
+@@ -881,7 +881,7 @@ function UpdateBackForwardCommands(aWebNavigation) {
+ 
+   var backDisabled = backCommand.hasAttribute("disabled");
+   var forwardDisabled = forwardCommand.hasAttribute("disabled");
+<span class="diff-remove">-  if (backDisabled == aWebNavigation.canGoBack) {</span>
+<span class="diff-add">+  if (backDisabled == !!aWebNavigation?.canGoBack) {</span>
+     if (backDisabled) {
+       backCommand.removeAttribute("disabled");
+     } else {
+@@ -889,7 +889,7 @@ function UpdateBackForwardCommands(aWebNavigation) {
+     }
+   }
+ 
+<span class="diff-remove">-  if (forwardDisabled == aWebNavigation.canGoForward) {</span>
+<span class="diff-add">+  if (forwardDisabled == !!aWebNavigation?.canGoForward) {</span>
+     if (forwardDisabled) {
+       forwardCommand.removeAttribute("disabled");
+     } else {
+@@ -2020,6 +2020,51 @@ var XULBrowserWindow = {
+     ));
+   },
+ 
+<span class="diff-add">+  setWorkspaceEmpty(empty) {</span>
+<span class="diff-add">+    for (let id of [</span>
+<span class="diff-add">+      "cmd_close",</span>
+<span class="diff-add">+      "cmd_toggleMute",</span>
+<span class="diff-add">+      "Browser:SavePage",</span>
+<span class="diff-add">+      "Browser:SendLink",</span>
+<span class="diff-add">+      "Browser:AddBookmarkAs",</span>
+<span class="diff-add">+      "Browser:DuplicateTab",</span>
+<span class="diff-add">+      "Browser:CopyTabURL",</span>
+<span class="diff-add">+      "View:PageInfo",</span>
+<span class="diff-add">+    ]) {</span>
+<span class="diff-add">+      document.getElementById(id).toggleAttribute("disabled", empty);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    updatePrintCommands(!empty &amp;&amp; gPrintEnabled);</span>
+<span class="diff-add">+    if (!empty) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    UpdateBackForwardCommands(null);</span>
+<span class="diff-add">+    this.isBusy = this.busyUI = false;</span>
+<span class="diff-add">+    this.stopCommand.setAttribute("disabled", "true");</span>
+<span class="diff-add">+    this.reloadCommand.setAttribute("disabled", "true");</span>
+<span class="diff-add">+    CombinedStopReload.switchToReload();</span>
+<span class="diff-add">+    window.setCursor("auto");</span>
+<span class="diff-add">+    this.setDefaultStatus("");</span>
+<span class="diff-add">+    this.setOverLink("", { hideStatusPanelImmediately: true });</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    this._updateElementsForContentType();</span>
+<span class="diff-add">+    for (let element of this._elementsForViewSource) {</span>
+<span class="diff-add">+      element.setAttribute("disabled", "true");</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    for (let panel of document.querySelectorAll(</span>
+<span class="diff-add">+      ":is(panel, menupopup):is([tabspecific='true'], [locationspecific='true'])"</span>
+<span class="diff-add">+    )) {</span>
+<span class="diff-add">+      if (panel.state != "closed") {</span>
+<span class="diff-add">+        panel.hidePopup();</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    gIdentityHandler.hidePopup();</span>
+<span class="diff-add">+    gPermissionPanel.hidePopup();</span>
+<span class="diff-add">+    gURLBar.view.close();</span>
+<span class="diff-add">+    gURLBar.handleRevert();</span>
+<span class="diff-add">+    updateBookmarkToolbarVisibility();</span>
+<span class="diff-add">+  },</span>
+<span class="diff-add">+</span>
+   setDefaultStatus(status) {
+     this.defaultStatus = status;
+     StatusPanel.update();
+@@ -2434,7 +2479,7 @@ var XULBrowserWindow = {
+     let browser = gBrowser.selectedBrowser;
+ 
+     let isText =
+<span class="diff-remove">-      browser.documentContentType &amp;&amp;</span>
+<span class="diff-add">+      browser?.documentContentType &amp;&amp;</span>
+       BrowserUtils.mimeTypeIsTextBased(browser.documentContentType);
+     for (let element of this._elementsForTextBasedTypes) {
+       if (isText) {
+@@ -2447,7 +2492,7 @@ var XULBrowserWindow = {
+     // Always enable find commands in PDF documents, otherwise do it only for
+     // text documents whose location is not in the blacklist.
+     let enableFind =
+<span class="diff-remove">-      browser.contentPrincipal?.spec == "resource://pdf.js/web/viewer.html" ||</span>
+<span class="diff-add">+      browser?.contentPrincipal?.spec == "resource://pdf.js/web/viewer.html" ||</span>
+       (isText &amp;&amp; BrowserUtils.canFindInPage(gBrowser.currentURI.spec));
+     for (let element of this._elementsForFind) {
+       if (enableFind) {
+@@ -2458,9 +2503,8 @@ var XULBrowserWindow = {
+     }
+ 
+     if (
+<span class="diff-remove">-      TranslationsParent.isFullPageTranslationsRestrictedForPage(</span>
+<span class="diff-remove">-        gBrowser.selectedBrowser</span>
+<span class="diff-remove">-      )</span>
+<span class="diff-add">+      !browser ||</span>
+<span class="diff-add">+      TranslationsParent.isFullPageTranslationsRestrictedForPage(browser)</span>
+     ) {
+       this._menuItemForTranslations.setAttribute("disabled", "true");
+     } else {</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/base/content/browser-fullScreenAndPointerLock.js"><code>browser-fullScreenAndPointerLock.js</code></a></h4>
+<p>Returns focus to the address bar if a fullscreen or pointer-lock warning closes in an empty workspace.</p>
+<details><summary>View patch for browser-fullScreenAndPointerLock.js</summary><pre><code>@@ -208,7 +208,7 @@ var PointerlockFsWarning = {
+     // If the user clicked buttons in the warning box, it would have
+     // been focused, and any key events would be directed at the (now
+     // hidden) chrome document instead of the target document.
+<span class="diff-remove">-    gBrowser.selectedBrowser.focus();</span>
+<span class="diff-add">+    (gBrowser.selectedBrowser ?? gURLBar).focus();</span>
+   },
+ 
+   // State could be one of "onscreen", "ontop", "hiding", and</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/base/content/browser-sitePermissionPanel.js"><code>browser-sitePermissionPanel.js</code></a></h4>
+<p>Clears page sharing indicators when no browser is selected.</p>
+<details><summary>View patch for browser-sitePermissionPanel.js</summary><pre><code>@@ -297,7 +297,7 @@ var gPermissionPanel = {
+    */
+   updateSharingIndicator() {
+     let browser = gBrowser.selectedBrowser;
+<span class="diff-remove">-    this._sharingState = browser._sharingState;</span>
+<span class="diff-add">+    this._sharingState = browser?._sharingState;</span>
+ 
+     this._webRTCSharingIcon.removeAttribute("paused");
+     this._webRTCSharingIcon.removeAttribute("sharing");</code></pre></details>
+</section>
+<h3>First-tab navigation and session state</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/urlbar/content/UrlbarInputBase.mjs"><code>UrlbarInputBase.mjs</code></a></h4>
+<p>Gives the empty address bar input and search state while there is no browser to associate them with.</p>
+<details><summary>View patch for UrlbarInputBase.mjs</summary><pre><code>@@ -1077,18 +1077,29 @@ ${
+    *        Whether the caller loaded a new document or not (e.g. location
+    *        change from an anchor scroll or a pushState event).
+    */
+<span class="diff-remove">-  setURI({</span>
+<span class="diff-remove">-    uri = null,</span>
+<span class="diff-remove">-    dueToTabSwitch = false,</span>
+<span class="diff-remove">-    dueToSessionRestore = false,</span>
+<span class="diff-remove">-    hideSearchTerms = false,</span>
+<span class="diff-remove">-    isSameDocument = false,</span>
+<span class="diff-remove">-  } = {}) {</span>
+<span class="diff-add">+  setURI(options = {}) {</span>
+     if (!this.#isAddressbar) {
+       throw new Error(
+         "Cannot set URI for UrlbarInput that is not an address bar"
+       );
+     }
+<span class="diff-add">+    if (!this.browserWindow.gBrowser.selectedBrowser) {</span>
+<span class="diff-add">+      this.value = "";</span>
+<span class="diff-add">+      this.toggleAttribute("usertyping", false);</span>
+<span class="diff-add">+      this.setPageProxyState("invalid");</span>
+<span class="diff-add">+      this._updateSearchModeUI(this.searchMode);</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    this.#displayPageURI(options);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #displayPageURI({</span>
+<span class="diff-add">+    uri = null,</span>
+<span class="diff-add">+    dueToTabSwitch = false,</span>
+<span class="diff-add">+    dueToSessionRestore = false,</span>
+<span class="diff-add">+    hideSearchTerms = false,</span>
+<span class="diff-add">+    isSameDocument = false,</span>
+<span class="diff-add">+  }) {</span>
+     if (
+       window.browsingContext.isDocumentPiP &amp;&amp;
+       uri.spec.startsWith("about:blank")
+@@ -3217,13 +3228,13 @@ ${
+   }
+ 
+   get overrideValue() {
+<span class="diff-remove">-    return this.#isAddressbar</span>
+<span class="diff-add">+    return this.#isAddressbar &amp;&amp; this.browserWindow.gBrowser.selectedBrowser</span>
+       ? this.browserWindow.gBrowser.urlbarOverrideValue
+<span class="diff-remove">-      : this._overrideValue;</span>
+<span class="diff-add">+      : (this._overrideValue ?? null);</span>
+   }
+ 
+   set overrideValue(val) {
+<span class="diff-remove">-    if (this.#isAddressbar) {</span>
+<span class="diff-add">+    if (this.#isAddressbar &amp;&amp; this.browserWindow.gBrowser.selectedBrowser) {</span>
+       this.browserWindow.gBrowser.urlbarOverrideValue = val;
+     } else {
+       this._overrideValue = val;
+@@ -3236,8 +3247,9 @@ ${
+    * @param {string} value
+    */
+   #setTypedOverrideValue(value) {
+<span class="diff-remove">-    if (this.#isAddressbar) {</span>
+<span class="diff-remove">-      this.browserWindow.gBrowser.selectedBrowser.urlbarOverride = {</span>
+<span class="diff-add">+    let browser = this.browserWindow?.gBrowser?.selectedBrowser;</span>
+<span class="diff-add">+    if (this.#isAddressbar &amp;&amp; browser) {</span>
+<span class="diff-add">+      browser.urlbarOverride = {</span>
+         value,
+         typed: true,
+       };
+@@ -3254,7 +3266,7 @@ ${
+   #replaceOverrideValue(value) {
+     if (
+       this.#isAddressbar &amp;&amp;
+<span class="diff-remove">-      this.browserWindow.gBrowser.selectedBrowser.urlbarOverrideValueTyped</span>
+<span class="diff-add">+      this.browserWindow.gBrowser.selectedBrowser?.urlbarOverrideValueTyped</span>
+     ) {
+       this.#setTypedOverrideValue(value);
+     } else {
+@@ -3301,6 +3313,9 @@ ${
+    * @param {MozBrowser} browser
+    */
+   getBrowserState(browser) {
+<span class="diff-add">+    if (!browser) {</span>
+<span class="diff-add">+      return this.#noBrowserState;</span>
+<span class="diff-add">+    }</span>
+     let state = this.#browserStates.get(browser);
+     if (!state) {
+       state = {};
+@@ -5906,7 +5921,7 @@ ${
+         ) ?? "0"
+       );
+       options.tabGroup =
+<span class="diff-remove">-        this.browserWindow.gBrowser.selectedTab.group?.id ?? null;</span>
+<span class="diff-add">+        this.browserWindow.gBrowser.selectedTab?.group?.id ?? null;</span>
+       const currentPageSpec = this.browserWindow.gBrowser.currentURI?.spec;
+       // currentURI is transiently null during a tab-drag docshell swap
+       // (Bug 2025776); omit currentPage rather than passing "" which fails
+@@ -6357,6 +6372,7 @@ ${
+    * @type {WeakMap&lt;MozBrowser, object&gt;}
+    */
+   #browserStates = new WeakMap();
+<span class="diff-add">+  #noBrowserState = {};</span>
+ 
+   get #selectedText() {
+     return this.editor.selection.toStringWithFormat(</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/urlbar/UrlbarParentController.sys.mjs"><code>UrlbarParentController.sys.mjs</code></a></h4>
+<p>Opens address bar navigation and searches in a new tab when the workspace has no current browser.</p>
+<details><summary>View patch for UrlbarParentController.sys.mjs</summary><pre><code>@@ -749,7 +749,7 @@ export class UrlbarParentController {
+       searchString,
+       this.isPrivate
+     );
+<span class="diff-remove">-    if (fixupInfo) {</span>
+<span class="diff-add">+    if (browser &amp;&amp; fixupInfo) {</span>
+       this.browserWindow.gKeywordURIFixup.check(browser, fixupInfo);
+     }
+   }
+@@ -857,6 +857,9 @@ export class UrlbarParentController {
+     let browser =
+       this.resolveTargetBrowser(browserId) ??
+       this.browserWindow.gBrowser.selectedBrowser;
+<span class="diff-add">+    if (!browser &amp;&amp; where == "current") {</span>
+<span class="diff-add">+      where = "tab";</span>
+<span class="diff-add">+    }</span>
+     this.#openTrustedLinkAndRecordSearch(
+       url,
+       where,
+@@ -1078,15 +1081,23 @@ export class UrlbarParentController {
+       }
+       browser = this.browserWindow.gBrowser.selectedBrowser;
+     }
+<span class="diff-remove">-    params.resolveOnContentBrowserCreated =</span>
+<span class="diff-remove">-      UrlbarSession.claimBounceForLoad(browser);</span>
+<span class="diff-add">+    let loadedBrowser = browser;</span>
+<span class="diff-add">+    let claimBounce = UrlbarSession.claimBounceForLoad(browser);</span>
+<span class="diff-add">+    params.resolveOnContentBrowserCreated = target =&gt; {</span>
+<span class="diff-add">+      loadedBrowser = target;</span>
+<span class="diff-add">+      claimBounce(target);</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    if (!browser &amp;&amp; where == "current") {</span>
+<span class="diff-add">+      where = "tab";</span>
+<span class="diff-add">+    }</span>
+ 
+     let { url, postData, submission } = lazy.UrlbarUtils.loadRequestToUrl(
+       loadRequest,
+       searchData?.searchSource
+     );
+     if (!url) {
+<span class="diff-remove">-      return { reverted: true, browserId: browser.browserId };</span>
+<span class="diff-add">+      return { reverted: true, browserId: browser?.browserId };</span>
+     }
+     params.postData = postData;
+ 
+@@ -1113,7 +1124,7 @@ export class UrlbarParentController {
+     // occurs in a new tab, we want focus to be restored to the content area
+     // when the current tab is re-selected.
+     if (!params.avoidBrowserFocus) {
+<span class="diff-remove">-      browser.focus();</span>
+<span class="diff-add">+      browser?.focus();</span>
+     }
+ 
+     try {
+@@ -1127,10 +1138,13 @@ export class UrlbarParentController {
+       // the input should revert to the loaded URL.
+       return {
+         reverted: ex.result != Cr.NS_ERROR_LOAD_SHOWED_ERRORPAGE,
+<span class="diff-remove">-        browserId: browser.browserId,</span>
+<span class="diff-add">+        browserId: browser?.browserId,</span>
+       };
+     }
+<span class="diff-remove">-    return { reverted: false, browserId: browser.browserId };</span>
+<span class="diff-add">+    return {</span>
+<span class="diff-add">+      reverted: false,</span>
+<span class="diff-add">+      browserId: (browser ?? loadedBrowser)?.browserId,</span>
+<span class="diff-add">+    };</span>
+   }
+ 
+   /**
+@@ -1183,7 +1197,7 @@ export class UrlbarParentController {
+   }) {
+     let { gBrowser } = this.browserWindow;
+     let prevTab = gBrowser.selectedTab;
+<span class="diff-remove">-    let activeSplitView = prevTab.splitview;</span>
+<span class="diff-add">+    let activeSplitView = prevTab?.splitview;</span>
+     let switched = lazy.URILoadingHelper.switchToTabHavingURI(
+       this.browserWindow,
+       Services.io.newURI(url),
+@@ -1200,7 +1214,7 @@ export class UrlbarParentController {
+     );
+ 
+     if (switched) {
+<span class="diff-remove">-      if (!activeSplitView &amp;&amp; prevTab.isEmpty) {</span>
+<span class="diff-add">+      if (!activeSplitView &amp;&amp; prevTab?.isEmpty) {</span>
+         gBrowser.removeTab(prevTab);
+       }
+       if (!heuristic) {
+@@ -1275,7 +1289,11 @@ export class UrlbarParentController {
+     }
+ 
+     // No point in setting this if we are loading in a new window.
+<span class="diff-remove">-    if (where != "window" &amp;&amp; this.browserWindow.gInitialPages.includes(url)) {</span>
+<span class="diff-add">+    if (</span>
+<span class="diff-add">+      browser &amp;&amp;</span>
+<span class="diff-add">+      where != "window" &amp;&amp;</span>
+<span class="diff-add">+      this.browserWindow.gInitialPages.includes(url)</span>
+<span class="diff-add">+    ) {</span>
+       browser.initialPageLoadedFromUserAction = url;
+     }
+ 
+@@ -1290,8 +1308,9 @@ export class UrlbarParentController {
+     // TODO: When bug 1498553 is resolved, we should be able to
+     // remove the !triggeringPrincipal condition here.
+     if (
+<span class="diff-remove">-      !params.triggeringPrincipal ||</span>
+<span class="diff-remove">-      params.triggeringPrincipal.isSystemPrincipal</span>
+<span class="diff-add">+      browser &amp;&amp;</span>
+<span class="diff-add">+      (!params.triggeringPrincipal ||</span>
+<span class="diff-add">+        params.triggeringPrincipal.isSystemPrincipal)</span>
+     ) {
+       // Reset DOS mitigations for the basic auth prompt.
+       delete browser.authPromptAbuseCounter;</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/modules/URILoadingHelper.sys.mjs"><code>URILoadingHelper.sys.mjs</code></a></h4>
+<p>Routes loads targeting the current tab to a new tab when there is no browser to load them into.</p>
+<details><summary>View patch for URILoadingHelper.sys.mjs</summary><pre><code>@@ -601,7 +601,7 @@ export const URILoadingHelper = {
+       // page. If a load request bounces off for the currently selected tab,
+       // we'll open a new tab instead.
+       let tab = w.gBrowser.getTabForBrowser(targetBrowser);
+<span class="diff-remove">-      if (tab == w.FirefoxViewHandler.tab) {</span>
+<span class="diff-add">+      if (!targetBrowser || tab == w.FirefoxViewHandler.tab) {</span>
+         where = "tab";
+         targetBrowser = null;
+       } else if (</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/sessionstore/SessionStore.sys.mjs"><code>SessionStore.sys.mjs</code></a></h4>
+<p>Uses the browser window title when explicitly closing an empty window. Closed tabs use the normal Session Store history.</p>
+<details><summary>View patch for SessionStore.sys.mjs</summary><pre><code>@@ -2238,8 +2238,9 @@ class _SessionStore {
+ 
+       if (isFullyLoaded &amp;&amp; !winData.title) {
+         winData.title =
+<span class="diff-remove">-          tabbrowser.selectedBrowser.contentTitle ||</span>
+<span class="diff-remove">-          tabbrowser.selectedTab.label;</span>
+<span class="diff-add">+          tabbrowser.selectedBrowser?.contentTitle ||</span>
+<span class="diff-add">+          tabbrowser.selectedTab?.label ||</span>
+<span class="diff-add">+          aWindow.document.title;</span>
+       }
+ 
+       if (AppConstants.platform != "macosx") {</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/places/Interactions.sys.mjs"><code>Interactions.sys.mjs</code></a></h4>
+<p>Handles a workspace with no selected browser and tracks the first tab selection without a previous tab.</p>
+<details><summary>View patch for Interactions.sys.mjs</summary><pre><code>@@ -456,7 +456,7 @@ class _Interactions {
+     }
+ 
+     if (!browser) {
+<span class="diff-remove">-      browser = activeWindow.gBrowser.selectedTab.linkedBrowser;</span>
+<span class="diff-add">+      browser = activeWindow.gBrowser.selectedBrowser;</span>
+     }
+ 
+     let interaction = interactions.get(browser);
+@@ -567,7 +567,7 @@ class _Interactions {
+   handleEvent(event) {
+     switch (event.type) {
+       case "TabSelect":
+<span class="diff-remove">-        this.#onTabSelect(event.detail.previousTab.linkedBrowser);</span>
+<span class="diff-add">+        this.#onTabSelect(event.detail.previousTab?.linkedBrowser);</span>
+         break;
+       case "activate":
+         this.#onActivateWindow(event.target);</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/modules/ProcessHangMonitor.sys.mjs"><code>ProcessHangMonitor.sys.mjs</code></a></h4>
+<p>Allows the window's hang notification to update when there is no active browser.</p>
+<details><summary>View patch for ProcessHangMonitor.sys.mjs</summary><pre><code>@@ -295,7 +295,10 @@ export var ProcessHangMonitor = {
+    * Find a active hang report for the given &lt;browser&gt; element.
+    */
+   findActiveReport(browser) {
+<span class="diff-remove">-    let frameLoader = browser.frameLoader;</span>
+<span class="diff-add">+    let frameLoader = browser?.frameLoader;</span>
+<span class="diff-add">+    if (!frameLoader) {</span>
+<span class="diff-add">+      return null;</span>
+<span class="diff-add">+    }</span>
+     for (let report of this._activeReports.keys()) {
+       if (report.isReportForBrowserOrChildren(frameLoader)) {
+         return report;</code></pre></details>
+</section>
+<h3>WebExtension tab events and regression tests</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/extensions/parent/ext-browser.js"><code>ext-browser.js</code></a></h4>
+<p>Dispatches the tab creation and activation events when opening the first tab in an empty window.</p>
+<details><summary>View patch for ext-browser.js</summary><pre><code>@@ -541,12 +541,11 @@ class TabTracker extends TabTrackerBase {
+           // Save the size of the current tab, since the newly-created tab will
+           // likely be active by the time the promise below resolves and the
+           // event is dispatched.
+<span class="diff-remove">-          const currentTab = nativeTab.documentGlobal.gBrowser.selectedTab;</span>
+<span class="diff-remove">-          const { frameLoader } = currentTab.linkedBrowser;</span>
+<span class="diff-remove">-          const currentTabSize = {</span>
+<span class="diff-remove">-            width: frameLoader.lazyWidth,</span>
+<span class="diff-remove">-            height: frameLoader.lazyHeight,</span>
+<span class="diff-remove">-          };</span>
+<span class="diff-add">+          const frameLoader =</span>
+<span class="diff-add">+            nativeTab.documentGlobal.gBrowser.selectedBrowser?.frameLoader;</span>
+<span class="diff-add">+          const currentTabSize = frameLoader</span>
+<span class="diff-add">+            ? { width: frameLoader.lazyWidth, height: frameLoader.lazyHeight }</span>
+<span class="diff-add">+            : undefined;</span>
+ 
+           // We need to delay sending this event until the next tick, since the
+           // tab can become selected immediately after "TabOpen", then onCreated</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/extensions/parent/ext-tabs.js"><code>ext-tabs.js</code></a></h4>
+<p>Supports tabs.create when there is no previous browser to use for initial sizing.</p>
+<details><summary>View patch for ext-tabs.js</summary><pre><code>@@ -746,12 +746,10 @@ this.tabs = class extends ExtensionAPIPersistent {
+               setContentTriggeringPrincipal(url, window.gBrowser, options);
+             }
+ 
+<span class="diff-remove">-            const currentTab = window.gBrowser.selectedTab;</span>
+<span class="diff-remove">-            const { frameLoader } = currentTab.linkedBrowser;</span>
+<span class="diff-remove">-            const currentTabSize = {</span>
+<span class="diff-remove">-              width: frameLoader.lazyWidth,</span>
+<span class="diff-remove">-              height: frameLoader.lazyHeight,</span>
+<span class="diff-remove">-            };</span>
+<span class="diff-add">+            const frameLoader = window.gBrowser.selectedBrowser?.frameLoader;</span>
+<span class="diff-add">+            const currentTabSize = frameLoader</span>
+<span class="diff-add">+              ? { width: frameLoader.lazyWidth, height: frameLoader.lazyHeight }</span>
+<span class="diff-add">+              : undefined;</span>
+ 
+             if (createProperties.openerTabId !== null) {
+               options.ownerTab = tabTracker.getTab(</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/extensions/test/browser/browser_ext_tabs_events.js"><code>browser_ext_tabs_events.js</code></a></h4>
+<p>Checks that extensions can query an empty window and create its first active tab. Closes test windows explicitly after their last tab is moved or removed.</p>
+<details><summary>View patch for browser_ext_tabs_events.js</summary><pre><code>@@ -261,9 +261,7 @@ add_task(async function test_tab_events_incognito_monitored() {
+         "Expected onAttached new window id"
+       );
+ 
+<span class="diff-remove">-      browser.test.log(</span>
+<span class="diff-remove">-        "Close the new window by moving the tab into former window"</span>
+<span class="diff-remove">-      );</span>
+<span class="diff-add">+      browser.test.log("Move the tab back into the former window");</span>
+       await browser.tabs.move(tab.id, { index: 1, windowId });
+       [detached, attached] = await expectEvents(["onDetached", "onAttached"]);
+ 
+@@ -299,10 +297,11 @@ add_task(async function test_tab_events_incognito_monitored() {
+         "Expected onAttached new window id"
+       );
+       browser.test.assertEq(tab.incognito, incognito, "Tab is incognito");
+<span class="diff-add">+      await browser.windows.remove(window.id);</span>
+ 
+       browser.test.log("Remove the tab");
+       await browser.tabs.remove(tab.id);
+<span class="diff-remove">-      browser.windows.remove(windowId);</span>
+<span class="diff-add">+      await browser.windows.remove(windowId);</span>
+ 
+       browser.test.notifyPass("tabs-events");
+     } catch (e) {
+@@ -574,21 +573,53 @@ add_task(async function testTabCreateRelated() {
+ 
+ add_task(async function testLastTabRemoval() {
+   await SpecialPowers.pushPrefEnv({
+<span class="diff-remove">-    set: [["browser.tabs.closeWindowWithLastTab", false]],</span>
+<span class="diff-add">+    set: [["browser.tabs.closeWindowWithLastTab", true]],</span>
+   });
+ 
+<span class="diff-remove">-  async function background() {</span>
+<span class="diff-remove">-    let windowId;</span>
+<span class="diff-remove">-    browser.tabs.onCreated.addListener(tab =&gt; {</span>
+<span class="diff-add">+  function background() {</span>
+<span class="diff-add">+    browser.test.onMessage.addListener(async () =&gt; {</span>
+<span class="diff-add">+      const [{ id, windowId }] = await browser.tabs.query({</span>
+<span class="diff-add">+        currentWindow: true,</span>
+<span class="diff-add">+        active: true,</span>
+<span class="diff-add">+      });</span>
+<span class="diff-add">+      const removed = new Promise(resolve =&gt; {</span>
+<span class="diff-add">+        browser.tabs.onRemoved.addListener(function listener(tabId, info) {</span>
+<span class="diff-add">+          if (id == tabId) {</span>
+<span class="diff-add">+            browser.tabs.onRemoved.removeListener(listener);</span>
+<span class="diff-add">+            resolve(info);</span>
+<span class="diff-add">+          }</span>
+<span class="diff-add">+        });</span>
+<span class="diff-add">+      });</span>
+<span class="diff-add">+      await browser.tabs.remove(id);</span>
+<span class="diff-add">+      const info = await removed;</span>
+<span class="diff-add">+      browser.test.assertEq(</span>
+<span class="diff-add">+        windowId,</span>
+<span class="diff-add">+        info.windowId,</span>
+<span class="diff-add">+        "The last tab was removed"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      browser.test.assertFalse(info.isWindowClosing, "The window stays open");</span>
+<span class="diff-add">+      const tabs = await browser.tabs.query({ windowId });</span>
+<span class="diff-add">+      browser.test.assertEq(0, tabs.length, "The window has zero tabs");</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      const created = new Promise(resolve =&gt; {</span>
+<span class="diff-add">+        browser.tabs.onCreated.addListener(function listener(tab) {</span>
+<span class="diff-add">+          browser.tabs.onCreated.removeListener(listener);</span>
+<span class="diff-add">+          resolve(tab);</span>
+<span class="diff-add">+        });</span>
+<span class="diff-add">+      });</span>
+<span class="diff-add">+      const tab = await browser.tabs.create({ windowId, url: "about:blank" });</span>
+       browser.test.assertEq(
+         windowId,
+         tab.windowId,
+<span class="diff-remove">-        "expecting onCreated after onRemoved on the same window"</span>
+<span class="diff-add">+        "The tab opens in the empty window"</span>
+       );
+<span class="diff-remove">-      browser.test.sendMessage("tabCreated", `${tab.width}x${tab.height}`);</span>
+<span class="diff-remove">-    });</span>
+<span class="diff-remove">-    browser.tabs.onRemoved.addListener((tabId, info) =&gt; {</span>
+<span class="diff-remove">-      windowId = info.windowId;</span>
+<span class="diff-add">+      browser.test.assertEq(</span>
+<span class="diff-add">+        tab.id,</span>
+<span class="diff-add">+        (await created).id,</span>
+<span class="diff-add">+        "onCreated reports the tab"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      browser.test.assertTrue(tab.active, "The new tab is active");</span>
+<span class="diff-add">+      browser.test.notifyPass("last-tab-removal");</span>
+     });
+   }
+ 
+@@ -600,22 +631,16 @@ add_task(async function testLastTabRemoval() {
+   });
+ 
+   let newWin = await BrowserTestUtils.openNewBrowserWindow();
+<span class="diff-add">+  await SimpleTest.promiseFocus(newWin);</span>
+   await extension.startup();
+<span class="diff-remove">-</span>
+<span class="diff-remove">-  const oldBrowser = newWin.gBrowser.selectedBrowser;</span>
+<span class="diff-remove">-  const expectedDims = `${oldBrowser.clientWidth}x${oldBrowser.clientHeight}`;</span>
+<span class="diff-remove">-  BrowserTestUtils.removeTab(newWin.gBrowser.selectedTab);</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-  const actualDims = await extension.awaitMessage("tabCreated");</span>
+<span class="diff-remove">-  is(</span>
+<span class="diff-remove">-    actualDims,</span>
+<span class="diff-remove">-    expectedDims,</span>
+<span class="diff-remove">-    "created tab reports a size same to the removed last tab"</span>
+<span class="diff-remove">-  );</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-  await extension.unload();</span>
+<span class="diff-remove">-  await BrowserTestUtils.closeWindow(newWin);</span>
+<span class="diff-remove">-  await SpecialPowers.popPrefEnv();</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    extension.sendMessage("test");</span>
+<span class="diff-add">+    await extension.awaitFinish("last-tab-removal");</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    await extension.unload();</span>
+<span class="diff-add">+    await BrowserTestUtils.closeWindow(newWin);</span>
+<span class="diff-add">+    await SpecialPowers.popPrefEnv();</span>
+<span class="diff-add">+  }</span>
+ });
+ 
+ add_task(async function testTabActivationEvent() {
+@@ -699,6 +724,7 @@ add_task(async function testTabActivationEvent() {
+       ]);
+ 
+       await browser.tabs.remove(tab2.id);
+<span class="diff-add">+      await browser.windows.remove(tab2.windowId);</span>
+ 
+       browser.test.notifyPass("tabs-events");
+     } catch (e) {</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js"><code>browser_tab_workspace.js</code></a></h4>
+<p>Checks the empty dock, focus, page commands, cancellation of a beforeunload prompt, closing several tabs, each first-tab entry point, undo, and explicit window close.</p>
+<details><summary>View patch for browser_tab_workspace.js</summary><pre><code>@@ -10,6 +10,11 @@ add_setup(() =&gt;
+   })
+ );
+ 
+<span class="diff-add">+const { SearchTestUtils } = ChromeUtils.importESModule(</span>
+<span class="diff-add">+  "resource://testing-common/SearchTestUtils.sys.mjs"</span>
+<span class="diff-add">+);</span>
+<span class="diff-add">+SearchTestUtils.init(this);</span>
+<span class="diff-add">+</span>
+ async function assertContentActiveElement(browser, selector, message) {
+   await SpecialPowers.spawn(browser, [selector, message], async (sel, msg) =&gt; {
+     await ContentTaskUtils.waitForCondition(
+@@ -143,6 +148,195 @@ add_task(async function test_WorkspaceBottomTabs() {
+   }
+ });
+ 
+<span class="diff-add">+add_task(async function test_EmptyWorkspace() {</span>
+<span class="diff-add">+  const { TabStateFlusher } = ChromeUtils.importESModule(</span>
+<span class="diff-add">+    "moz-src:///browser/components/sessionstore/TabStateFlusher.sys.mjs"</span>
+<span class="diff-add">+  );</span>
+<span class="diff-add">+  await SpecialPowers.pushPrefEnv({</span>
+<span class="diff-add">+    set: [</span>
+<span class="diff-add">+      ["browser.tabs.closeWindowWithLastTab", true],</span>
+<span class="diff-add">+      ["dom.require_user_interaction_for_beforeunload", false],</span>
+<span class="diff-add">+    ],</span>
+<span class="diff-add">+  });</span>
+<span class="diff-add">+  await SearchTestUtils.installSearchExtension(</span>
+<span class="diff-add">+    {</span>
+<span class="diff-add">+      name: "Peak Workspace Search",</span>
+<span class="diff-add">+      search_url: "https://example.com/",</span>
+<span class="diff-add">+      search_url_get_params: "q={searchTerms}",</span>
+<span class="diff-add">+    },</span>
+<span class="diff-add">+    { setAsDefault: true }</span>
+<span class="diff-add">+  );</span>
+<span class="diff-add">+  const win = await BrowserTestUtils.openNewBrowserWindow();</span>
+<span class="diff-add">+  const { document, gBrowser: tabbrowser, gURLBar: urlbar } = win;</span>
+<span class="diff-add">+  const page = "https://example.com/document-builder.sjs?html=workspace";</span>
+<span class="diff-add">+  const bookmarkPage = "https://example.com/document-builder.sjs?html=bookmark";</span>
+<span class="diff-add">+  const { bookmarks } = PlacesUtils;</span>
+<span class="diff-add">+  let folder;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  function assertEmpty() {</span>
+<span class="diff-add">+    Assert.ok(!win.closed, "The browser window stays open");</span>
+<span class="diff-add">+    Assert.equal(tabbrowser.tabs.length, 0, "There are zero tabs");</span>
+<span class="diff-add">+    Assert.equal(tabbrowser.selectedTab, null, "There is no selected tab");</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      tabbrowser.selectedBrowser,</span>
+<span class="diff-add">+      null,</span>
+<span class="diff-add">+      "There is no selected browser"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      tabbrowser.tabpanels.selectedPanel,</span>
+<span class="diff-add">+      null,</span>
+<span class="diff-add">+      "There is no selected panel"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(!document.querySelector(".workspace-titlebar"));</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      BrowserTestUtils.isVisible(</span>
+<span class="diff-add">+        document.getElementById("workspace-bottom-bar")</span>
+<span class="diff-add">+      )</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(document.getElementById("workspace-clock").value);</span>
+<span class="diff-add">+    Assert.equal(urlbar.value, "", "The address bar is empty");</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      document.activeElement,</span>
+<span class="diff-add">+      urlbar.inputField,</span>
+<span class="diff-add">+      "The address bar has focus"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    for (let id of [</span>
+<span class="diff-add">+      "Browser:Back",</span>
+<span class="diff-add">+      "Browser:Forward",</span>
+<span class="diff-add">+      "Browser:Reload",</span>
+<span class="diff-add">+      "cmd_find",</span>
+<span class="diff-add">+    ]) {</span>
+<span class="diff-add">+      Assert.ok(</span>
+<span class="diff-add">+        document.getElementById(id).hasAttribute("disabled"),</span>
+<span class="diff-add">+        id + " is disabled"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  function assertFirstTab(tab) {</span>
+<span class="diff-add">+    Assert.equal(tabbrowser.tabs.length, 1, "Exactly one tab was opened");</span>
+<span class="diff-add">+    Assert.equal(tabbrowser.selectedTab, tab, "The first tab is selected");</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      BrowserTestUtils.isVisible(</span>
+<span class="diff-add">+        tabbrowser</span>
+<span class="diff-add">+          .getPanel(tab.linkedBrowser)</span>
+<span class="diff-add">+          .querySelector(".workspace-titlebar")</span>
+<span class="diff-add">+      ),</span>
+<span class="diff-add">+      "The first tab displays a workspace window"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    const loaded = BrowserTestUtils.browserLoaded(</span>
+<span class="diff-add">+      tabbrowser.selectedBrowser,</span>
+<span class="diff-add">+      false,</span>
+<span class="diff-add">+      page</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    BrowserTestUtils.startLoadingURIString(tabbrowser.selectedBrowser, page);</span>
+<span class="diff-add">+    await loaded;</span>
+<span class="diff-add">+    await TabStateFlusher.flush(tabbrowser.selectedBrowser);</span>
+<span class="diff-add">+    await SimpleTest.promiseFocus(win);</span>
+<span class="diff-add">+    const closeButton = tabbrowser</span>
+<span class="diff-add">+      .getPanel(tabbrowser.selectedBrowser)</span>
+<span class="diff-add">+      .querySelector(".workspace-close");</span>
+<span class="diff-add">+    const browser = tabbrowser.selectedBrowser;</span>
+<span class="diff-add">+    await SpecialPowers.spawn(browser, [], () =&gt; {</span>
+<span class="diff-add">+      content.onbeforeunload = event =&gt; event.preventDefault();</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt; browser.hasBeforeUnload);</span>
+<span class="diff-add">+    let promptShown = false;</span>
+<span class="diff-add">+    const cancelClose = subject =&gt; {</span>
+<span class="diff-add">+      promptShown = true;</span>
+<span class="diff-add">+      subject.Dialog.ui.button1.click();</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+    Services.obs.addObserver(cancelClose, "common-dialog-loaded");</span>
+<span class="diff-add">+    try {</span>
+<span class="diff-add">+      closeButton.click();</span>
+<span class="diff-add">+      Assert.ok(promptShown, "Closing the last tab still runs beforeunload");</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        tabbrowser.selectedBrowser,</span>
+<span class="diff-add">+        browser,</span>
+<span class="diff-add">+        "Cancelling keeps the tab open"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    } finally {</span>
+<span class="diff-add">+      Services.obs.removeObserver(cancelClose, "common-dialog-loaded");</span>
+<span class="diff-add">+      await SpecialPowers.spawn(browser, [], () =&gt; {</span>
+<span class="diff-add">+        content.onbeforeunload = null;</span>
+<span class="diff-add">+      });</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    closeButton.click();</span>
+<span class="diff-add">+    assertEmpty();</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("w", { accelKey: true }, win);</span>
+<span class="diff-add">+    Assert.ok(!win.closed, "Closing a tab in an empty workspace has no effect");</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    let opened = BrowserTestUtils.waitForNewTab(tabbrowser, page);</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("t", { accelKey: true, shiftKey: true }, win);</span>
+<span class="diff-add">+    assertFirstTab(await opened);</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      !document.getElementById("Browser:Reload").hasAttribute("disabled")</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    tabbrowser.selectedTab.querySelector(".tab-close-button").click();</span>
+<span class="diff-add">+    assertEmpty();</span>
+<span class="diff-add">+    opened = BrowserTestUtils.waitForEvent(tabbrowser.tabContainer, "TabOpen");</span>
+<span class="diff-add">+    document.getElementById("workspace-new-tab-button").doCommand();</span>
+<span class="diff-add">+    assertFirstTab((await opened).target);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("w", { accelKey: true }, win);</span>
+<span class="diff-add">+    assertEmpty();</span>
+<span class="diff-add">+    opened = BrowserTestUtils.waitForNewTab(tabbrowser, page);</span>
+<span class="diff-add">+    EventUtils.sendString(page, win);</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_Enter", {}, win);</span>
+<span class="diff-add">+    assertFirstTab(await opened);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("w", { accelKey: true }, win);</span>
+<span class="diff-add">+    assertEmpty();</span>
+<span class="diff-add">+    opened = BrowserTestUtils.waitForNewTab(</span>
+<span class="diff-add">+      tabbrowser,</span>
+<span class="diff-add">+      "https://example.com/?q=empty+workspace"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    EventUtils.sendString("empty workspace", win);</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_Enter", {}, win);</span>
+<span class="diff-add">+    assertFirstTab(await opened);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await BrowserTestUtils.openNewForegroundTab(tabbrowser, bookmarkPage);</span>
+<span class="diff-add">+    tabbrowser.removeTabs([...tabbrowser.tabs], { animate: false });</span>
+<span class="diff-add">+    assertEmpty();</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    folder = await bookmarks.insert({</span>
+<span class="diff-add">+      parentGuid: bookmarks.toolbarGuid,</span>
+<span class="diff-add">+      type: bookmarks.TYPE_FOLDER,</span>
+<span class="diff-add">+      title: "peak-quick-access",</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    await bookmarks.insert({ parentGuid: folder.guid, url: bookmarkPage });</span>
+<span class="diff-add">+    const quickAccess = document.getElementById("workspace-quick-access");</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt; quickAccess.firstElementChild);</span>
+<span class="diff-add">+    opened = BrowserTestUtils.waitForNewTab(tabbrowser, bookmarkPage);</span>
+<span class="diff-add">+    quickAccess.firstElementChild.doCommand();</span>
+<span class="diff-add">+    assertFirstTab(await opened);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("w", { accelKey: true }, win);</span>
+<span class="diff-add">+    assertEmpty();</span>
+<span class="diff-add">+    opened = BrowserTestUtils.waitForEvent(tabbrowser.tabContainer, "TabOpen");</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("t", { accelKey: true }, win);</span>
+<span class="diff-add">+    assertFirstTab((await opened).target);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("w", { accelKey: true }, win);</span>
+<span class="diff-add">+    const closed = BrowserTestUtils.windowClosed(win);</span>
+<span class="diff-add">+    document.getElementById("cmd_closeWindow").doCommand();</span>
+<span class="diff-add">+    await closed;</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    if (!win.closed) {</span>
+<span class="diff-add">+      await BrowserTestUtils.closeWindow(win);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    if (folder) {</span>
+<span class="diff-add">+      await bookmarks.remove(folder.guid);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    await SpecialPowers.popPrefEnv();</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+});</span>
+<span class="diff-add">+</span>
+ add_task(async function test_WorkspaceClock() {
+   const win = await BrowserTestUtils.openNewBrowserWindow();
+   const bar = win.document.getElementById("workspace-bottom-bar");</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_closeWindowWithLastTab_contentClose.js"><code>browser_closeWindowWithLastTab_contentClose.js</code></a></h4>
+<p>Checks the final tab closing from web content and the separate close behavior of popup windows.</p>
+<details><summary>View patch for browser_closeWindowWithLastTab_contentClose.js</summary><pre><code>@@ -1,14 +1,13 @@
+ "use strict";
+ 
+ /**
+<span class="diff-remove">- * Tests that a content-initiated window.close() on a window's last tab honors</span>
+<span class="diff-remove">- * browser.tabs.closeWindowWithLastTab.</span>
+<span class="diff-add">+ * Tests a content-initiated window.close() on a workspace's last tab.</span>
+  */
+ 
+ add_task(async function contentCloseLastTab() {
+   await SpecialPowers.pushPrefEnv({
+     set: [
+<span class="diff-remove">-      ["browser.tabs.closeWindowWithLastTab", false],</span>
+<span class="diff-add">+      ["browser.tabs.closeWindowWithLastTab", true],</span>
+       ["dom.allow_scripts_to_close_windows", true],
+     ],
+   });
+@@ -22,17 +21,13 @@ add_task(async function contentCloseLastTab() {
+ 
+   is(win.gBrowser.tabs.length, 1, "one tab in the new window");
+ 
+<span class="diff-remove">-  let newTabOpened = BrowserTestUtils.waitForEvent(</span>
+<span class="diff-remove">-    win.gBrowser.tabContainer,</span>
+<span class="diff-remove">-    "TabOpen"</span>
+<span class="diff-remove">-  );</span>
+   SpecialPowers.spawn(win.gBrowser.selectedBrowser, [], () =&gt; {
+     content.window.close();
+   });
+<span class="diff-remove">-  await newTabOpened;</span>
+<span class="diff-add">+  await TestUtils.waitForCondition(() =&gt; win.gBrowser.tabs.length === 0);</span>
+ 
+   ok(!win.closed, "window stays open");
+<span class="diff-remove">-  is(win.gBrowser.tabs.length, 1, "the tab was replaced by an empty one");</span>
+<span class="diff-add">+  is(win.gBrowser.selectedTab, null, "there is no replacement tab");</span>
+ 
+   await BrowserTestUtils.closeWindow(win);
+   await SpecialPowers.popPrefEnv();
+@@ -103,15 +98,11 @@ add_task(async function popupTabsClosedByOpenerUnload() {
+ 
+   is(win.gBrowser.tabs.length, 2, "opener tab plus popup tab");
+ 
+<span class="diff-remove">-  let newTabOpened = BrowserTestUtils.waitForEvent(</span>
+<span class="diff-remove">-    win.gBrowser.tabContainer,</span>
+<span class="diff-remove">-    "TabOpen"</span>
+<span class="diff-remove">-  );</span>
+   win.gBrowser.removeTab(openerTab);
+<span class="diff-remove">-  await newTabOpened;</span>
+<span class="diff-add">+  await TestUtils.waitForCondition(() =&gt; win.gBrowser.tabs.length === 0);</span>
+ 
+   ok(!win.closed, "window stays open");
+<span class="diff-remove">-  is(win.gBrowser.tabs.length, 1, "the tabs were replaced by an empty one");</span>
+<span class="diff-add">+  is(win.gBrowser.selectedTab, null, "there is no replacement tab");</span>
+ 
+   await BrowserTestUtils.closeWindow(win);
+   await SpecialPowers.popPrefEnv();</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_visibleTabs.js"><code>browser_visibleTabs.js</code></a></h4>
+<p>Checks that an existing hidden tab stays hidden when the last visible tab closes and can be selected again.</p>
+<details><summary>View patch for browser_visibleTabs.js</summary><pre><code>@@ -156,22 +156,21 @@ add_task(async function () {
+   info("Close the selectable hidden tab");
+   gBrowser.removeTab(firefoxViewTab);
+ 
+<span class="diff-remove">-  info(</span>
+<span class="diff-remove">-    "Close the last visible tab and make sure we still get a visible tab with browser.tabs.closeWindowWithLastTab = false"</span>
+<span class="diff-remove">-  );</span>
+<span class="diff-add">+  info("Close the last visible tab and leave the hidden tab in place");</span>
+   await SpecialPowers.pushPrefEnv({
+     set: [["browser.tabs.closeWindowWithLastTab", false]],
+   });
+   gBrowser.removeTab(testTab);
+<span class="diff-remove">-  is(gBrowser.visibleTabs.length, 1, "a new visible tab was opened");</span>
+<span class="diff-remove">-  is(gBrowser.tabs.length, 2, "we have two tabs in total");</span>
+<span class="diff-add">+  is(gBrowser.visibleTabs.length, 0, "there is no replacement tab");</span>
+<span class="diff-add">+  is(gBrowser.tabs.length, 1, "only the hidden tab is left");</span>
+   is(
+     gBrowser.openTabs.length,
+<span class="diff-remove">-    2,</span>
+<span class="diff-add">+    1,</span>
+     "number of tabs to be considered open (step 8)"
+   );
+   ok(origTab.hidden, "original tab is still hidden");
+   ok(!origTab.selected, "original tab is not selected");
+<span class="diff-remove">-  gBrowser.removeTab(origTab);</span>
+<span class="diff-add">+  gBrowser.selectedTab = origTab;</span>
+<span class="diff-add">+  is(gBrowser.visibleTabs[0], origTab, "selecting the original tab shows it");</span>
+   await SpecialPowers.popPrefEnv();
+ });</code></pre></details>
+</section>
+<h2>Verification</h2>
+<p>The frontend build and ESLint passed. Six Linux browser mochitest files reported 1,073 passing assertions and zero unexpected results. Run the tests in a graphical session with a window manager for the workspace resizing and fullscreen checks.</p>
+<pre><code>./mach mochitest \
+  browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js \
+  browser/components/tabbrowser/test/browser/tabs/browser_closeWindowWithLastTab_contentClose.js \
+  browser/components/tabbrowser/test/browser/tabs/browser_visibleTabs.js \
+  browser/components/tabbrowser/test/browser/tabs/browser_progress_keyword_search_handling.js \
+  browser/components/extensions/test/browser/browser_ext_tabs_create.js \
+  browser/components/extensions/test/browser/browser_ext_tabs_events.js</code></pre>

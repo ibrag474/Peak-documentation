@@ -1,0 +1,69 @@
+<header>
+<h1>Browser OS Development VM</h1>
+<p>Edit on the Mint workstation, keep Firefox ESR open in virt-manager, and refresh to see each saved change.</p>
+<nav aria-label="On this page">
+<ul>
+<li><a href="#setup">Setup</a></li>
+<li><a href="#daily-use">Daily use</a></li>
+<li><a href="#guest-shell">Guest shell</a></li>
+<li><a href="#baseline">Baseline</a></li>
+</ul>
+</nav>
+</header>
+<section id="setup">
+<h2>What was set up</h2>
+<p>The <a href="../setup-browser-os-dev.sh">setup script</a> prepared KVM/QEMU, libvirt, and virt-manager on the host. It checks the desktop user’s access to <code>/dev/kvm</code> and the <code>qemu:///system</code> connection.</p>
+<dl>
+<dt>VM</dt>
+<dd><code>browser-os-dev</code>, a persistent libvirt domain</dd>
+<dt>Guest</dt>
+<dd>Official Debian 13 stable (Trixie), amd64, provisioned from the generic cloud image with cloud-init</dd>
+<dt>Resources</dt>
+<dd>2 vCPUs, 4 GiB RAM, and a 32 GiB qcow2 disk</dd>
+<dt>Devices</dt>
+<dd>SPICE graphical console, VirtIO video, ICH9 sound, and a serial console</dd>
+<dt>Network</dt>
+<dd>Libvirt’s default NAT network, configured to start automatically</dd>
+<dt>Session</dt>
+<dd>Firefox ESR in kiosk mode under Cage on Wayland, with PipeWire audio and no desktop environment</dd>
+</dl>
+<p>The setup first tested Cage and Firefox as a regular guest user. After the host edit and refresh check, it configured <code>greetd</code> to launch the same session automatically on boot. The final check rebooted the guest and confirmed Firefox opened the restored page without a login.</p>
+</section>
+<section id="daily-use">
+<h2>Open the VM and refresh</h2>
+<p>Run this from the Browser OS workspace on the host.</p>
+<pre><code>./setup-browser-os-dev.sh open</code></pre>
+<p>This starts a Python HTTP server as a systemd user service, starts the VM if it is shut down, and opens its virt-manager console. The server serves <code>dev-site/</code> on port <code>8000</code> at the libvirt bridge address. The guest reaches that address through its NAT network.</p>
+<ol>
+<li>Open <a href="../dev-site/index.html"><code>dev-site/index.html</code></a> in your usual host editor.</li>
+<li>Save a change and press <kbd>Ctrl</kbd>+<kbd>R</kbd> in guest Firefox. Use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> for a reload that bypasses the browser cache.</li>
+</ol>
+<p>If setup used <code>BROWSER_OS_SITE</code> for an existing start page, pass the same directory when running <code>open</code> and edit its <code>index.html</code>.</p>
+</section>
+<section id="guest-shell">
+<h2>Get a guest shell</h2>
+<p>From a host terminal, open the running guest’s serial console. Log in with your Debian guest account. Press <kbd>Ctrl</kbd>+<kbd>]</kbd> to leave the serial console.</p>
+<pre><code>./setup-browser-os-dev.sh shell</code></pre>
+<p>In virt-manager, you can also use <strong>Send Key</strong> to send <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F2</kbd> for a text login. Send <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F7</kbd> to return to Firefox. For a VM created by the script, the default login is <code>browserdev</code> and the generated console password is stored in <code>${XDG_STATE_HOME:-$HOME/.local/state}/browser-os-dev/console-password</code> on the host.</p>
+</section>
+<section id="baseline">
+<h2>Restore the clean baseline</h2>
+<p>The script created <code>working-baseline</code> after the edit was restored, the automatic Firefox launch was confirmed, and the guest shut down cleanly.</p>
+<p>Restoring discards guest disk changes made since the snapshot. Files in the host workspace stay as they are.</p>
+<ol>
+<li>
+          Shut down the guest from virt-manager or run <code>sudo systemctl poweroff</code> in a guest shell. Wait until virt-manager shows <strong>Shutoff</strong>. You can also check from the host.
+          <pre><code>virsh -c qemu:///system domstate browser-os-dev</code></pre>
+</li>
+<li>
+          From the Browser OS workspace on the host, run the restore command. It displays the snapshot details. Type <code>yes</code> when prompted to confirm the rollback.
+          <pre><code>./setup-browser-os-dev.sh restore</code></pre>
+<p>After confirmation, the script asks libvirt to revert the VM to the named snapshot.</p>
+<pre><code>virsh -c qemu:///system snapshot-revert browser-os-dev working-baseline</code></pre>
+</li>
+<li>
+          Start the restored VM and confirm that Firefox opens the start page automatically. The page will reflect the files currently saved on the host.
+          <pre><code>./setup-browser-os-dev.sh open</code></pre>
+</li>
+</ol>
+</section>

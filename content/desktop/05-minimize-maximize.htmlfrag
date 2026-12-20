@@ -1,0 +1,801 @@
+<header>
+<h1>Minimize and maximize windows</h1>
+<p>Peak Desktop Environment · <code>peak-05-minimize-maximize-windows</code> · based on <code>be0c81137673</code></p>
+</header>
+<p>Peak tab windows have Minimize, Maximize, and Close controls in the title bar. The dock tab stays available when its window is minimized. For the dock layout and floating window controls, see <a href="#custom-dock">The custom dock</a> and <a href="#window-resizing">Window resizing</a>.</p>
+<p>See <a href="#zero-tabs">Keep Peak open with zero tabs</a> for what happens after you close the final tab.</p>
+<h2>Minimize and restore from the dock</h2>
+<p>Choose <strong>Minimize</strong> to hide a window and keep its tab and page open. When you minimize the active window, Peak selects the most recently active visible window. If every window is minimized, the workspace is empty and you can still use the dock.</p>
+<p>Click a minimized window's dock tab, or focus the tab and press <kbd>Enter</kbd> or <kbd>Space</kbd>, to bring its window to the front. It returns in the mode it was in when you minimized it, either floating or maximized.</p>
+<h2>Maximize and restore a floating window</h2>
+<p>Choose <strong>Maximize</strong> to fill the workspace between the address bar and the dock. The title bar stays accessible. The grey frame appears only across the top and the green outline disappears on all sides. Dragging and edge resizing are disabled while the window is maximized.</p>
+<p>Choose <strong>Restore</strong> to recover the previous size and position with the full floating frame. If the workspace shrank while the tab window was maximized, the restored window fits within the available space. The dock stays visible in browser fullscreen (<kbd>F11</kbd>) and returns when you exit page fullscreen.</p>
+<h2>Try it</h2>
+<p>Quit Peak completely. From the fork's root, rebuild the frontend and relaunch with a fresh startup cache.</p>
+<pre><code>./mach build faster
+MOZ_PURGE_CACHES=1 ./mach run</code></pre>
+<ol>
+<li>Minimize the only tab window. Click its dock tab to restore it, then repeat using <kbd>Enter</kbd> on the focused tab.</li>
+<li>Open another tab window. Minimize the active window and check that Peak switches to the visible window.</li>
+<li>Resize a floating window, then maximize it. Check that the grey frame appears only at the top and that the window meets the dock.</li>
+<li>Minimize the maximized window and bring it back from the dock. Choose <strong>Restore</strong> and check that its floating size, position, and frame return.</li>
+</ol>
+<h2>Code changes</h2>
+<p>The patches show the changes between the custom dock commit <code>be0c81137673</code> and the Peak-05 tip <code>fa6f835c3155</code>.</p>
+<h3>Window state and dock activation</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/Tabbrowser.sys.mjs"><code>Tabbrowser.sys.mjs</code></a></h4>
+<p>Builds the title-bar controls and tracks minimized state, maximized state, floating geometry, and stacking order per tab. Observes the dock height and applies the saved floating geometry on restore.</p>
+<details><summary>View patch for Tabbrowser.sys.mjs</summary><pre><code>@@ -308,6 +308,18 @@ export class Tabbrowser {
+       this.tabContainer.addEventListener("TabShow", this);
+       this.tabContainer.addEventListener("TabAttrModified", this);
+       this.document.addEventListener("fullscreenchange", this);
+<span class="diff-add">+      this.#workspaceDockObserver = new this.documentGlobal.ResizeObserver(</span>
+<span class="diff-add">+        ([dock]) =&gt; {</span>
+<span class="diff-add">+          this.tabpanels.style.setProperty(</span>
+<span class="diff-add">+            "--workspace-dock-height",</span>
+<span class="diff-add">+            `${dock.borderBoxSize[0].blockSize}px`</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      this.#workspaceDockObserver.observe(</span>
+<span class="diff-add">+        this.document.getElementById("workspace-bottom-bar"),</span>
+<span class="diff-add">+        { box: "border-box" }</span>
+<span class="diff-add">+      );</span>
+       this.#syncWorkspacePanel(this.selectedTab);
+       this.#updateWorkspace();
+     }
+@@ -582,6 +594,7 @@ export class Tabbrowser {
+   #workspaceNextSlot = 0;
+   #workspaceTopZ = 1;
+   #workspaceFrontTab = null;
+<span class="diff-add">+  #workspaceDockObserver;</span>
+ 
+   get workspaceEnabled() {
+     return this.#workspaceEnabled;
+@@ -2182,6 +2195,14 @@ export class Tabbrowser {
+ 
+     let newTab = this.getTabForBrowser(newBrowser);
+     this.#syncWorkspacePanel(newTab);
+<span class="diff-add">+    const workspaceEntry = this.#workspaceTabs.get(newTab);</span>
+<span class="diff-add">+    if (</span>
+<span class="diff-add">+      workspaceEntry?.minimized &amp;&amp;</span>
+<span class="diff-add">+      newBrowser != oldBrowser &amp;&amp;</span>
+<span class="diff-add">+      !this.#previewMode</span>
+<span class="diff-add">+    ) {</span>
+<span class="diff-add">+      this.#setWorkspaceMinimized(workspaceEntry, false);</span>
+<span class="diff-add">+    }</span>
+     this.#updateWorkspace(newTab);
+ 
+     let timerId;
+@@ -10063,6 +10084,10 @@ export class Tabbrowser {
+ 
+   on_framefocusrequested(aEvent) {
+     let tab = this.getTabForBrowser(aEvent.target);
+<span class="diff-add">+    if (this.#workspaceTabs.get(tab)?.minimized) {</span>
+<span class="diff-add">+      aEvent.preventDefault();</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+     if (!tab || tab == this.selectedTab) {
+       // Let the focus manager try to do its thing by not calling
+       // preventDefault(). It will still raise the window if appropriate.
+@@ -10090,6 +10115,78 @@ export class Tabbrowser {
+     );
+   }
+ 
+<span class="diff-add">+  restoreWorkspaceTab(tab) {</span>
+<span class="diff-add">+    const entry = this.#workspaceTabs.get(tab);</span>
+<span class="diff-add">+    if (!entry?.minimized || tab.closing || tab.hidden) {</span>
+<span class="diff-add">+      return false;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    if (tab != this.selectedTab) {</span>
+<span class="diff-add">+      this.selectedTab = tab;</span>
+<span class="diff-add">+    } else {</span>
+<span class="diff-add">+      this.#setWorkspaceMinimized(entry, false);</span>
+<span class="diff-add">+      this.#updateWorkspace();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    return true;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #setWorkspaceMinimized(entry, minimized) {</span>
+<span class="diff-add">+    entry.minimized = minimized;</span>
+<span class="diff-add">+    entry.panel.toggleAttribute("workspace-minimized", minimized);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #minimizeWorkspaceTab(tab, entry) {</span>
+<span class="diff-add">+    this.#setWorkspaceMinimized(entry, true);</span>
+<span class="diff-add">+    if (tab == this.#workspaceFrontTab) {</span>
+<span class="diff-add">+      this.#workspaceFrontTab = null;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    if (tab == this.selectedTab) {</span>
+<span class="diff-add">+      let nextTab;</span>
+<span class="diff-add">+      let nextZ = 0;</span>
+<span class="diff-add">+      for (const [candidate, other] of this.#workspaceTabs) {</span>
+<span class="diff-add">+        if (</span>
+<span class="diff-add">+          !other.minimized &amp;&amp;</span>
+<span class="diff-add">+          !candidate.hidden &amp;&amp;</span>
+<span class="diff-add">+          !candidate.closing &amp;&amp;</span>
+<span class="diff-add">+          other.zIndex &gt; nextZ</span>
+<span class="diff-add">+        ) {</span>
+<span class="diff-add">+          nextTab = candidate;</span>
+<span class="diff-add">+          nextZ = other.zIndex;</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      if (nextTab) {</span>
+<span class="diff-add">+        this.selectedTab = nextTab;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      if (tab != this.selectedTab) {</span>
+<span class="diff-add">+        return;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      tab.focus();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    this.#updateWorkspace();</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #toggleWorkspaceMaximized(entry, maximizeButton) {</span>
+<span class="diff-add">+    const { panel } = entry;</span>
+<span class="diff-add">+    const maximized = !entry.maximized;</span>
+<span class="diff-add">+    if (maximized) {</span>
+<span class="diff-add">+      entry.cancelDrag();</span>
+<span class="diff-add">+      entry.cancelResize();</span>
+<span class="diff-add">+      const bounds = this.tabpanels.getBoundingClientRect();</span>
+<span class="diff-add">+      const rect = panel.getBoundingClientRect();</span>
+<span class="diff-add">+      const rtl =</span>
+<span class="diff-add">+        this.documentGlobal.getComputedStyle(this.tabpanels).direction == "rtl";</span>
+<span class="diff-add">+      entry.geometry = this.#getWorkspaceGeometry(rect, bounds, rtl);</span>
+<span class="diff-add">+      this.#applyWorkspaceGeometry(entry);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    entry.maximized = maximized;</span>
+<span class="diff-add">+    panel.toggleAttribute("workspace-maximized", maximized);</span>
+<span class="diff-add">+    this.document.l10n.setAttributes(</span>
+<span class="diff-add">+      maximizeButton,</span>
+<span class="diff-add">+      maximized</span>
+<span class="diff-add">+        ? "tabbrowser-workspace-restore-window"</span>
+<span class="diff-add">+        : "tabbrowser-workspace-maximize-window"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   #syncWorkspacePanel(tab) {
+     if (!this.#workspaceEnabled || tab.closing || !tab.isConnected) {
+       return;
+@@ -10111,11 +10208,7 @@ export class Tabbrowser {
+         this.tabpanels.appendChild(panel);
+       }
+ 
+<span class="diff-remove">-      for (const property of [</span>
+<span class="diff-remove">-        "--workspace-x",</span>
+<span class="diff-remove">-        "--workspace-y",</span>
+<span class="diff-remove">-        "--workspace-z",</span>
+<span class="diff-remove">-      ]) {</span>
+<span class="diff-add">+      for (const property of ["--workspace-x", "--workspace-y"]) {</span>
+         const value = oldPanel?.style.getPropertyValue(property);
+         if (value) {
+           panel.style.setProperty(property, value);
+@@ -10134,7 +10227,10 @@ export class Tabbrowser {
+         "--workspace-start-y",
+         `${slot ? 23 - (slot - 1) * 2.5 : 6}%`
+       );
+<span class="diff-add">+      panel.style.setProperty("--workspace-z", entry.zIndex);</span>
+       panel.toggleAttribute("workspace-panel", !tab.hidden);
+<span class="diff-add">+      panel.toggleAttribute("workspace-minimized", entry.minimized);</span>
+<span class="diff-add">+      panel.toggleAttribute("workspace-maximized", entry.maximized);</span>
+       panel.prepend(entry.titleBar);
+       panel.appendChild(entry.resizeFrame);
+       browser?.addEventListener("focus", entry.activate);
+@@ -10145,6 +10241,7 @@ export class Tabbrowser {
+       if (
+         browser &amp;&amp;
+         !tab.hidden &amp;&amp;
+<span class="diff-add">+        !entry.minimized &amp;&amp;</span>
+         !this.document.hidden &amp;&amp;
+         this.tabpanels.hasAttribute("workspace")
+       ) {
+@@ -10155,6 +10252,7 @@ export class Tabbrowser {
+ 
+   #detachWorkspacePanel(entry) {
+     entry.browser?.removeEventListener("focus", entry.activate);
+<span class="diff-add">+    entry.cancelDrag();</span>
+     entry.cancelResize();
+     entry.resizeFrame.remove();
+     entry.titleBar.remove();
+@@ -10163,6 +10261,8 @@ export class Tabbrowser {
+       return;
+     }
+     entry.panel.removeAttribute("workspace-panel");
+<span class="diff-add">+    entry.panel.removeAttribute("workspace-minimized");</span>
+<span class="diff-add">+    entry.panel.removeAttribute("workspace-maximized");</span>
+     for (const property of [
+       "--workspace-start-x",
+       "--workspace-start-y",
+@@ -10216,14 +10316,16 @@ export class Tabbrowser {
+       !!selected &amp;&amp; !selectedTab.hidden &amp;&amp; !this.document.fullscreenElement;
+     this.tabpanels.toggleAttribute("workspace", show);
+ 
+<span class="diff-remove">-    if (show &amp;&amp; this.#workspaceFrontTab != selectedTab) {</span>
+<span class="diff-add">+    if (show &amp;&amp; !selected.minimized &amp;&amp; this.#workspaceFrontTab != selectedTab) {</span>
+       this.#workspaceFrontTab = selectedTab;
+<span class="diff-remove">-      selected.panel.style.setProperty("--workspace-z", ++this.#workspaceTopZ);</span>
+<span class="diff-add">+      selected.zIndex = ++this.#workspaceTopZ;</span>
+<span class="diff-add">+      selected.panel.style.setProperty("--workspace-z", selected.zIndex);</span>
+     }
+     const active = show &amp;&amp; !this.document.hidden;
+     for (const [tab, entry] of this.#workspaceTabs) {
+<span class="diff-remove">-      const visible = active &amp;&amp; !tab.hidden &amp;&amp; !tab.closing;</span>
+<span class="diff-add">+      const visible = active &amp;&amp; !entry.minimized &amp;&amp; !tab.hidden &amp;&amp; !tab.closing;</span>
+       if (!visible) {
+<span class="diff-add">+        entry.cancelDrag();</span>
+         entry.cancelResize();
+       }
+       if (entry.browser) {
+@@ -10270,6 +10372,15 @@ export class Tabbrowser {
+     }
+   }
+ 
+<span class="diff-add">+  #getWorkspaceGeometry(rect, bounds, rtl) {</span>
+<span class="diff-add">+    return {</span>
+<span class="diff-add">+      x: rtl ? bounds.right - rect.right : rect.left - bounds.left,</span>
+<span class="diff-add">+      y: rect.top - bounds.top,</span>
+<span class="diff-add">+      width: rect.width,</span>
+<span class="diff-add">+      height: rect.height,</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   #addWorkspaceResizeHandles(entry, focusBrowser) {
+     const html = "http://www.w3.org/1999/xhtml";
+     const frame = this.document.createElementNS(html, "div");
+@@ -10287,7 +10398,13 @@ export class Tabbrowser {
+     frame.addEventListener("pointerdown", event =&gt; {
+       const handle = event.target;
+       const direction = handle.dataset.direction;
+<span class="diff-remove">-      if (event.button != 0 || !event.isPrimary || resize || !direction) {</span>
+<span class="diff-add">+      if (</span>
+<span class="diff-add">+        event.button != 0 ||</span>
+<span class="diff-add">+        !event.isPrimary ||</span>
+<span class="diff-add">+        entry.maximized ||</span>
+<span class="diff-add">+        resize ||</span>
+<span class="diff-add">+        !direction</span>
+<span class="diff-add">+      ) {</span>
+         return;
+       }
+ 
+@@ -10314,12 +10431,8 @@ export class Tabbrowser {
+           bounds.height,
+           parseFloat(style.getPropertyValue("--workspace-min-height"))
+         ),
+<span class="diff-remove">-        geometry: entry.geometry ?? {</span>
+<span class="diff-remove">-          x: rtl ? bounds.right - rect.right : rect.left - bounds.left,</span>
+<span class="diff-remove">-          y: rect.top - bounds.top,</span>
+<span class="diff-remove">-          width: rect.width,</span>
+<span class="diff-remove">-          height: rect.height,</span>
+<span class="diff-remove">-        },</span>
+<span class="diff-add">+        geometry:</span>
+<span class="diff-add">+          entry.geometry ?? this.#getWorkspaceGeometry(rect, bounds, rtl),</span>
+       };
+       handle.setPointerCapture(resize.id);
+     });
+@@ -10398,14 +10511,26 @@ export class Tabbrowser {
+     const html = "http://www.w3.org/1999/xhtml";
+     const titleBar = this.document.createElementNS(html, "div");
+     const title = this.document.createElementNS(html, "button");
+<span class="diff-add">+    const minimize = this.document.createElementNS(html, "button");</span>
+<span class="diff-add">+    const maximize = this.document.createElementNS(html, "button");</span>
+     const close = this.document.createElementNS(html, "button");
+     titleBar.className = "workspace-titlebar";
+     title.className = "workspace-title";
+     title.textContent = tab.label;
+<span class="diff-remove">-    close.className = "workspace-close";</span>
+<span class="diff-add">+    minimize.className = "workspace-window-control workspace-minimize";</span>
+<span class="diff-add">+    maximize.className = "workspace-window-control workspace-maximize";</span>
+<span class="diff-add">+    close.className = "workspace-window-control workspace-close";</span>
+<span class="diff-add">+    this.document.l10n.setAttributes(</span>
+<span class="diff-add">+      minimize,</span>
+<span class="diff-add">+      "tabbrowser-workspace-minimize-window"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    this.document.l10n.setAttributes(</span>
+<span class="diff-add">+      maximize,</span>
+<span class="diff-add">+      "tabbrowser-workspace-maximize-window"</span>
+<span class="diff-add">+    );</span>
+     this.document.l10n.setAttributes(close, "tabbrowser-workspace-close-tab");
+     close.addEventListener("click", () =&gt; this.removeTab(tab));
+<span class="diff-remove">-    titleBar.append(title, close);</span>
+<span class="diff-add">+    titleBar.append(title, minimize, maximize, close);</span>
+ 
+     const activate = () =&gt; {
+       if (tab != this.selectedTab &amp;&amp; !tab.closing) {
+@@ -10426,6 +10551,9 @@ export class Tabbrowser {
+     const entry = {
+       titleBar,
+       title,
+<span class="diff-add">+      minimized: false,</span>
+<span class="diff-add">+      maximized: false,</span>
+<span class="diff-add">+      zIndex: 1,</span>
+       activate: () =&gt; {
+         if (entry.active) {
+           activate();
+@@ -10434,10 +10562,17 @@ export class Tabbrowser {
+       slot: this.#workspaceNextSlot++,
+     };
+     title.addEventListener("click", focusBrowser);
+<span class="diff-add">+    minimize.addEventListener("click", () =&gt;</span>
+<span class="diff-add">+      this.#minimizeWorkspaceTab(tab, entry)</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    maximize.addEventListener("click", () =&gt; {</span>
+<span class="diff-add">+      this.#toggleWorkspaceMaximized(entry, maximize);</span>
+<span class="diff-add">+      activate();</span>
+<span class="diff-add">+    });</span>
+ 
+     let drag;
+     title.addEventListener("pointerdown", event =&gt; {
+<span class="diff-remove">-      if (event.button != 0 || drag) {</span>
+<span class="diff-add">+      if (event.button != 0 || entry.maximized || drag) {</span>
+         return;
+       }
+       const { panel } = entry;
+@@ -10487,12 +10622,18 @@ export class Tabbrowser {
+         `${(100 * y) / drag.bounds.height}%`
+       );
+     });
+<span class="diff-add">+    entry.cancelDrag = () =&gt; {</span>
+<span class="diff-add">+      if (drag) {</span>
+<span class="diff-add">+        const { id } = drag;</span>
+<span class="diff-add">+        drag = null;</span>
+<span class="diff-add">+        if (title.hasPointerCapture(id)) {</span>
+<span class="diff-add">+          title.releasePointerCapture(id);</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    };</span>
+     const endDrag = event =&gt; {
+       if (event.pointerId == drag?.id) {
+<span class="diff-remove">-        if (title.hasPointerCapture(drag.id)) {</span>
+<span class="diff-remove">-          title.releasePointerCapture(drag.id);</span>
+<span class="diff-remove">-        }</span>
+<span class="diff-remove">-        drag = null;</span>
+<span class="diff-add">+        entry.cancelDrag();</span>
+       }
+     };
+     title.addEventListener("pointerup", endDrag);
+@@ -10900,6 +11041,7 @@ export class Tabbrowser {
+       this.tabContainer.removeEventListener("TabShow", this);
+       this.tabContainer.removeEventListener("TabAttrModified", this);
+       this.document.removeEventListener("fullscreenchange", this);
+<span class="diff-add">+      this.#workspaceDockObserver.disconnect();</span>
+     }
+     this.documentGlobal.removeEventListener("framefocusrequested", this);
+     this.documentGlobal.removeEventListener("activate", this);</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tab.mjs"><code>tab.mjs</code></a></h4>
+<p>Restores a minimized window on a dock tab click, including when that tab is already selected.</p>
+<details><summary>View patch for tab.mjs</summary><pre><code>@@ -755,6 +755,8 @@ export class MozTabbrowserTab extends MozElements.MozTab {
+       // This enables double-click protection for the tab container
+       // (see tabbrowser-tabs 'click' handler).
+       gBrowser.tabContainer._blockDblClick = true;
+<span class="diff-add">+    } else {</span>
+<span class="diff-add">+      gBrowser.restoreWorkspaceTab(this);</span>
+     }
+   }
+ </code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tabs.mjs"><code>tabs.mjs</code></a></h4>
+<p>Restores a minimized window when its dock tab is activated with <kbd>Enter</kbd> or <kbd>Space</kbd>.</p>
+<details><summary>View patch for tabs.mjs</summary><pre><code>@@ -681,15 +681,18 @@ export class MozTabbrowserTabs extends MozElements.TabsBase {
+     }
+ 
+     if (keyComboForFocusedElement) {
+<span class="diff-remove">-      let ariaFocusedItem = this.ariaFocusedItem;</span>
+<span class="diff-remove">-      if (isTabGroupLabel(ariaFocusedItem)) {</span>
+<span class="diff-remove">-        switch (event.keyCode) {</span>
+<span class="diff-remove">-          case KeyEvent.DOM_VK_SPACE:</span>
+<span class="diff-remove">-          case KeyEvent.DOM_VK_RETURN: {</span>
+<span class="diff-remove">-            ariaFocusedItem.click();</span>
+<span class="diff-remove">-            event.preventDefault();</span>
+<span class="diff-remove">-          }</span>
+<span class="diff-remove">-        }</span>
+<span class="diff-add">+      if (event.key != " " &amp;&amp; event.key != "Enter") {</span>
+<span class="diff-add">+        return;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      let item = this.ariaFocusedItem;</span>
+<span class="diff-add">+      if (isTabGroupLabel(item)) {</span>
+<span class="diff-add">+        item.click();</span>
+<span class="diff-add">+        event.preventDefault();</span>
+<span class="diff-add">+      } else if (</span>
+<span class="diff-add">+        isTab(event.target) &amp;&amp;</span>
+<span class="diff-add">+        gBrowser.restoreWorkspaceTab(item ?? event.target)</span>
+<span class="diff-add">+      ) {</span>
+<span class="diff-add">+        event.preventDefault();</span>
+       }
+     } else if (keyComboForMove) {
+       let moveOptions = {</code></pre></details>
+</section>
+<h3>Appearance and labels</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/themes/shared/tabbrowser/content-area.css"><code>content-area.css</code></a></h4>
+<p>Hides minimized panels, sizes maximized panels to the workspace above the dock, and gives them a top-only grey frame. Displays the Restore icon in maximized mode.</p>
+<details><summary>View patch for content-area.css</summary><pre><code>@@ -452,6 +452,10 @@
+     box-shadow: var(--box-shadow-level-2);
+     z-index: var(--workspace-z, 1);
+ 
+<span class="diff-add">+    &amp;[workspace-minimized] {</span>
+<span class="diff-add">+      display: none;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+     &amp;.deck-selected {
+       border-color: var(--focus-outline-color);
+     }
+@@ -462,7 +466,7 @@
+     }
+ 
+     .workspace-title,
+<span class="diff-remove">-    .workspace-close {</span>
+<span class="diff-add">+    .workspace-window-control {</span>
+       display: block;
+       appearance: none;
+       border: 0;
+@@ -496,17 +500,31 @@
+       }
+     }
+ 
+<span class="diff-remove">-    .workspace-close {</span>
+<span class="diff-add">+    .workspace-window-control {</span>
+<span class="diff-add">+      flex: none;</span>
+<span class="diff-add">+</span>
+       &amp;::before {
+         content: "";
+         display: block;
+         inline-size: var(--icon-size);
+         block-size: var(--icon-size);
+         background-color: currentColor;
+<span class="diff-remove">-        mask: url("chrome://global/skin/icons/close.svg") center / contain no-repeat;</span>
+<span class="diff-add">+        mask: var(--workspace-control-icon) center / contain no-repeat;</span>
+       }
+     }
+ 
+<span class="diff-add">+    .workspace-minimize {</span>
+<span class="diff-add">+      --workspace-control-icon: url("chrome://global/skin/icons/minus.svg");</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    .workspace-maximize {</span>
+<span class="diff-add">+      --workspace-control-icon: url("chrome://browser/skin/fullscreen.svg");</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    .workspace-close {</span>
+<span class="diff-add">+      --workspace-control-icon: url("chrome://global/skin/icons/close.svg");</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+     &gt; .workspace-resize-frame {
+       display: block;
+       position: absolute;
+@@ -589,6 +607,31 @@
+         scale: -1;
+       }
+     }
+<span class="diff-add">+</span>
+<span class="diff-add">+    &amp;[workspace-maximized] {</span>
+<span class="diff-add">+      inset-block-start: 0;</span>
+<span class="diff-add">+      inset-inline-start: 0;</span>
+<span class="diff-add">+      inline-size: 100%;</span>
+<span class="diff-add">+      block-size: max(0px, 100% - var(--workspace-dock-height, 0px));</span>
+<span class="diff-add">+      border-width: 0;</span>
+<span class="diff-add">+      padding-inline: 0;</span>
+<span class="diff-add">+      padding-block-end: 0;</span>
+<span class="diff-add">+      border-radius: 0;</span>
+<span class="diff-add">+      box-shadow: none;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &gt; .workspace-resize-frame {</span>
+<span class="diff-add">+        display: none;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      .workspace-title {</span>
+<span class="diff-add">+        cursor: default;</span>
+<span class="diff-add">+        touch-action: auto;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      .workspace-maximize {</span>
+<span class="diff-add">+        --workspace-control-icon: url("chrome://browser/skin/fullscreen-exit.svg");</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+   }
+ 
+   .split-view-panel {</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/locales/en-US/browser/tabbrowser.ftl"><code>tabbrowser.ftl</code></a></h4>
+<p>Provides tooltips and accessible names for Minimize, Maximize, and Restore.</p>
+<details><summary>View patch for tabbrowser.ftl</summary><pre><code>@@ -37,6 +37,18 @@ tabbrowser-workspace-close-tab =
+     .aria-label = { tabbrowser-manager-close-tab.tooltiptext }
+     .title = { tabbrowser-manager-close-tab.tooltiptext }
+ 
+<span class="diff-add">+tabbrowser-workspace-minimize-window =</span>
+<span class="diff-add">+    .aria-label = Minimize window</span>
+<span class="diff-add">+    .title = Minimize window</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+tabbrowser-workspace-maximize-window =</span>
+<span class="diff-add">+    .aria-label = Maximize window</span>
+<span class="diff-add">+    .title = Maximize window</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+tabbrowser-workspace-restore-window =</span>
+<span class="diff-add">+    .aria-label = Restore window</span>
+<span class="diff-add">+    .title = Restore window</span>
+<span class="diff-add">+</span>
+ tabbrowser-workspace-quick-access =
+     .aria-label = Quick access bookmarks
+ </code></pre></details>
+</section>
+<h3>Regression coverage</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js"><code>browser_tab_workspace.js</code></a></h4>
+<p>Exercises dock and keyboard restore, fallback selection, maximized layout and borders, geometry recovery after resizing, and browser and page fullscreen.</p>
+<details><summary>View patch for browser_tab_workspace.js</summary><pre><code>@@ -714,6 +714,268 @@ add_task(async function test_WorkspacePanelActivationAndDrag() {
+   }
+ });
+ 
+<span class="diff-add">+add_task(async function test_WorkspaceWindowControls() {</span>
+<span class="diff-add">+  const win = await BrowserTestUtils.openNewBrowserWindow();</span>
+<span class="diff-add">+  const { gBrowser: tabbrowser, document } = win;</span>
+<span class="diff-add">+  const deck = tabbrowser.tabpanels;</span>
+<span class="diff-add">+  const dock = document.getElementById("workspace-bottom-bar");</span>
+<span class="diff-add">+  const first = tabbrowser.selectedTab;</span>
+<span class="diff-add">+  const browser = first.linkedBrowser;</span>
+<span class="diff-add">+  const panel = tabbrowser.getPanel(browser);</span>
+<span class="diff-add">+  const minimize = panel.querySelector(".workspace-minimize");</span>
+<span class="diff-add">+  const maximize = panel.querySelector(".workspace-maximize");</span>
+<span class="diff-add">+  const click = element =&gt; EventUtils.synthesizeMouseAtCenter(element, {}, win);</span>
+<span class="diff-add">+  const assertNear = (actual, expected, message) =&gt; {</span>
+<span class="diff-add">+    Assert.lessOrEqual(Math.abs(actual - expected), 1, message);</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+  const assertRect = (actual, expected, message) =&gt; {</span>
+<span class="diff-add">+    for (const property of ["left", "top", "width", "height"]) {</span>
+<span class="diff-add">+      assertNear(</span>
+<span class="diff-add">+        actual[property],</span>
+<span class="diff-add">+        expected[property],</span>
+<span class="diff-add">+        `${message} (${property})`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+  const resizeBrowser = async (width, height) =&gt; {</span>
+<span class="diff-add">+    win.resizeTo(width, height);</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt;</span>
+<span class="diff-add">+        Math.abs(win.outerWidth - width) &lt;= 1 &amp;&amp;</span>
+<span class="diff-add">+        Math.abs(win.outerHeight - height) &lt;= 1,</span>
+<span class="diff-add">+      `The browser reaches ${width} × ${height}`</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+  const assertMaximized = async () =&gt; {</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt; {</span>
+<span class="diff-add">+      const { bottom } = panel.getBoundingClientRect();</span>
+<span class="diff-add">+      return Math.abs(bottom - dock.getBoundingClientRect().top) &lt;= 1;</span>
+<span class="diff-add">+    }, "The maximized panel reaches the top of the dock");</span>
+<span class="diff-add">+    const rect = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    const bounds = deck.getBoundingClientRect();</span>
+<span class="diff-add">+    assertNear(</span>
+<span class="diff-add">+      rect.top,</span>
+<span class="diff-add">+      bounds.top,</span>
+<span class="diff-add">+      "Maximized window reaches the workspace top"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    assertNear(</span>
+<span class="diff-add">+      rect.left,</span>
+<span class="diff-add">+      bounds.left,</span>
+<span class="diff-add">+      "Maximized window reaches the left edge"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    assertNear(</span>
+<span class="diff-add">+      rect.right,</span>
+<span class="diff-add">+      bounds.right,</span>
+<span class="diff-add">+      "Maximized window reaches the right edge"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const style = win.getComputedStyle(panel);</span>
+<span class="diff-add">+    for (const side of ["top", "left", "right", "bottom"]) {</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        style.getPropertyValue(`border-${side}-width`),</span>
+<span class="diff-add">+        "0px",</span>
+<span class="diff-add">+        `The maximized window has no ${side} border`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      parseFloat(style.paddingTop),</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "The maximized window keeps its top padding"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    for (const side of ["left", "right", "bottom"]) {</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        style.getPropertyValue(`padding-${side}`),</span>
+<span class="diff-add">+        "0px",</span>
+<span class="diff-add">+        `The maximized window has no ${side} padding`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      panel.querySelector(".workspace-resize-frame").getBoundingClientRect()</span>
+<span class="diff-add">+        .height,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "The maximized window has no resize handles"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const tabRect = first.getBoundingClientRect();</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      document</span>
+<span class="diff-add">+        .elementFromPoint(tabRect.left + 5, tabRect.top + tabRect.height / 2)</span>
+<span class="diff-add">+        ?.closest("tab"),</span>
+<span class="diff-add">+      first,</span>
+<span class="diff-add">+      "The dock tab is clickable while the window is maximized"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    await document.l10n.translateElements([minimize, maximize]);</span>
+<span class="diff-add">+    for (const button of [minimize, maximize]) {</span>
+<span class="diff-add">+      Assert.ok(button.title, "The title bar control has a tooltip");</span>
+<span class="diff-add">+      Assert.equal(button.getAttribute("aria-label"), button.title);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    click(minimize);</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      panel.getBoundingClientRect().height,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "The window is hidden"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(tabbrowser.selectedTab, first, "The only tab stays selected");</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      first.getBoundingClientRect().height,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "The tab stays visible"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    click(first);</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      panel.getBoundingClientRect().height,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "Click restores the window"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(first.linkedBrowser, browser, "Restoring keeps the same page");</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    minimize.focus();</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_Enter", {}, win);</span>
+<span class="diff-add">+    Assert.equal(panel.getBoundingClientRect().height, 0, "Enter minimizes");</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      document.activeElement,</span>
+<span class="diff-add">+      first,</span>
+<span class="diff-add">+      "Focus returns to the dock tab"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_Enter", {}, win);</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      panel.getBoundingClientRect().height,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "Enter restores from the dock"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await resizeBrowser(900, 700);</span>
+<span class="diff-add">+    const eastHandle = panel.querySelector('[data-direction="e"]');</span>
+<span class="diff-add">+    const { left, top } = eastHandle.getBoundingClientRect();</span>
+<span class="diff-add">+    EventUtils.synthesizeMouseAtPoint(</span>
+<span class="diff-add">+      left + 2,</span>
+<span class="diff-add">+      top + 60,</span>
+<span class="diff-add">+      { type: "mousedown" },</span>
+<span class="diff-add">+      win</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    for (const type of ["mousemove", "mouseup"]) {</span>
+<span class="diff-add">+      EventUtils.synthesizeMouseAtPoint(left + 212, top + 60, { type }, win);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    const original = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    Assert.greater(original.width, 700, "The floating window was resized");</span>
+<span class="diff-add">+    const maximizeLabel = maximize.getAttribute("aria-label");</span>
+<span class="diff-add">+    maximize.focus();</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_Enter", {}, win);</span>
+<span class="diff-add">+    await assertMaximized();</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; maximize.getAttribute("aria-label") != maximizeLabel,</span>
+<span class="diff-add">+      "The maximize button is relabeled to restore"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(maximize.title, maximize.getAttribute("aria-label"));</span>
+<span class="diff-add">+    Assert.ok(!win.fullScreen, "Maximize keeps Peak in workspace mode");</span>
+<span class="diff-add">+    EventUtils.synthesizeKey("KEY_Enter", {}, win);</span>
+<span class="diff-add">+    assertRect(</span>
+<span class="diff-add">+      panel.getBoundingClientRect(),</span>
+<span class="diff-add">+      original,</span>
+<span class="diff-add">+      "Restore uses the floating rectangle"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const restoredStyle = win.getComputedStyle(panel);</span>
+<span class="diff-add">+    for (const side of ["top", "left", "right", "bottom"]) {</span>
+<span class="diff-add">+      Assert.greater(</span>
+<span class="diff-add">+        parseFloat(restoredStyle.getPropertyValue(`border-${side}-width`)),</span>
+<span class="diff-add">+        0,</span>
+<span class="diff-add">+        `The floating window has a ${side} border again`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      Assert.greater(</span>
+<span class="diff-add">+        parseFloat(restoredStyle.getPropertyValue(`padding-${side}`)),</span>
+<span class="diff-add">+        0,</span>
+<span class="diff-add">+        `The floating window has ${side} padding again`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const second = await BrowserTestUtils.openNewForegroundTab(</span>
+<span class="diff-add">+      tabbrowser,</span>
+<span class="diff-add">+      "about:blank"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const third = await BrowserTestUtils.openNewForegroundTab(</span>
+<span class="diff-add">+      tabbrowser,</span>
+<span class="diff-add">+      "about:blank"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, first);</span>
+<span class="diff-add">+    click(maximize);</span>
+<span class="diff-add">+    await assertMaximized();</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, () =&gt; click(minimize));</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      tabbrowser.selectedTab,</span>
+<span class="diff-add">+      third,</span>
+<span class="diff-add">+      "Minimize selects the most recent visible tab"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      panel.getBoundingClientRect().height,</span>
+<span class="diff-add">+      0,</span>
+<span class="diff-add">+      "The maximized window hides"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      tabbrowser.visibleTabs.includes(first),</span>
+<span class="diff-add">+      "Minimize preserves the tab"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      tabbrowser.visibleTabs.includes(second),</span>
+<span class="diff-add">+      "Other tabs stay in the dock"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, () =&gt; click(first));</span>
+<span class="diff-add">+    await assertMaximized();</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await resizeBrowser(700, 500);</span>
+<span class="diff-add">+    await assertMaximized();</span>
+<span class="diff-add">+    click(maximize);</span>
+<span class="diff-add">+    const fitted = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    const bounds = deck.getBoundingClientRect();</span>
+<span class="diff-add">+    assertNear(fitted.width, bounds.width, "Restoring clamps the wide window");</span>
+<span class="diff-add">+    Assert.lessOrEqual(</span>
+<span class="diff-add">+      fitted.bottom,</span>
+<span class="diff-add">+      bounds.bottom + 1,</span>
+<span class="diff-add">+      "The window fits vertically"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await resizeBrowser(900, 700);</span>
+<span class="diff-add">+    assertRect(</span>
+<span class="diff-add">+      panel.getBoundingClientRect(),</span>
+<span class="diff-add">+      original,</span>
+<span class="diff-add">+      "Growing the workspace recovers the original rectangle"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    click(maximize);</span>
+<span class="diff-add">+    browser.focus();</span>
+<span class="diff-add">+    await SpecialPowers.spawn(browser, [], async () =&gt; {</span>
+<span class="diff-add">+      content.document.notifyUserGestureActivation();</span>
+<span class="diff-add">+      await content.document.documentElement.requestFullscreen();</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    const root = document.documentElement;</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt;</span>
+<span class="diff-add">+      root.hasAttribute("inDOMFullscreen")</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(win.getComputedStyle(dock).visibility, "collapse");</span>
+<span class="diff-add">+    await SpecialPowers.spawn(browser, [], () =&gt;</span>
+<span class="diff-add">+      content.document.exitFullscreen()</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; !root.hasAttribute("inDOMFullscreen")</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await assertMaximized();</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    for (const fullscreen of [true, false]) {</span>
+<span class="diff-add">+      const changed = BrowserTestUtils.waitForEvent(win, "fullscreen");</span>
+<span class="diff-add">+      EventUtils.synthesizeKey("KEY_F11", {}, win);</span>
+<span class="diff-add">+      await changed;</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        win.fullScreen,</span>
+<span class="diff-add">+        fullscreen,</span>
+<span class="diff-add">+        "F11 toggles browser fullscreen"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      await assertMaximized();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    await BrowserTestUtils.closeWindow(win);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+});</span>
+<span class="diff-add">+</span>
+ add_task(async function test_WorkspacePanelResize() {
+   const win = await BrowserTestUtils.openNewBrowserWindow();
+   const tabbrowser = win.gBrowser;</code></pre></details>
+</section>
+<h2>Verification</h2>
+<p>The frontend build, ESLint, and Stylelint passed. The Linux browser mochitest reported 312 expected results and zero unexpected results on the final branch changes. Run it in a graphical session with a window manager to exercise window resizing and fullscreen.</p>
+<pre><code>./mach mochitest browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js</code></pre>

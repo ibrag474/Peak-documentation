@@ -1,0 +1,550 @@
+<header>
+<h1>Window resizing</h1>
+<p>Peak Desktop Environment · <code>peak-02-window-resizing</code> · working tree based on <code>3d06e4b5cb8b</code></p>
+</header>
+<p>Drag any edge or corner of a tab window to resize its live page. An edge changes one dimension. A corner changes both. Each tab keeps its own size and position for the lifetime of the tab. For the original workspace behavior, see <a href="#tabs-in-windows">Tabs in windows</a>.</p>
+<h2>Try it</h2>
+<p>From <code>~/PeakOS/Peak-Desktop-Environment</code>, rebuild the frontend and launch Firefox.</p>
+<pre><code>./mach build faster
+./mach run</code></pre>
+<ol>
+<li>Open two tabs. Grab an exposed edge of the rear window. It comes forward, and the cursor shows which way you can resize it.</li>
+<li>Drag the left edge and watch the page reflow while the right edge stays in place. Drag a corner to change width and height together. The title bar still moves the whole window.</li>
+<li>Shrink the outer browser until the resized tab window runs out of room. Enlarge the browser again to recover the tab window’s chosen size and position.</li>
+</ol>
+<p>New windows start at 62% of the workspace width and 65% of its height. The minimum outer size is 240 × 120 CSS pixels, or the available space when the workspace is smaller. After resizing, the tab remembers its dimensions in CSS pixels, including when Firefox unloads and restores its page.</p>
+<h2>Code changes</h2>
+<p>The three patches show the working-tree changes relative to <code>3d06e4b5cb8b</code>. Each filename links to the local source. A leading <code class="diff-add">+</code> marks an added line and a leading <code class="diff-remove">-</code> marks a removed line.</p>
+<h3>Pointer handling and per-tab geometry</h3>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/Tabbrowser.sys.mjs"><code>Tabbrowser.sys.mjs</code></a></h4>
+<p>Manages each tab’s browser panel, title bar, and selection. <code>#addWorkspaceResizeHandles</code> adds eight grips. Pressing a grip selects the tab, records the starting bounds of the panel and workspace, and captures the pointer so dragging continues as it crosses the page.</p>
+<ul>
+<li>Each pointer movement shifts only the dragged edges. The opposite edges anchor the rectangle, and the size and position stop at the minimum dimensions or workspace boundary. The horizontal position is measured from the right in right-to-left layouts.</li>
+<li><code>#applyWorkspaceGeometry</code> passes the tab’s preferred position and dimensions to CSS. Moving a resized window by its title bar updates that same position. When a browser panel is replaced by an unloaded placeholder or restored, the new panel receives the resize frame and saved rectangle.</li>
+<li>Releasing the pointer, losing capture, hiding the panel, or detaching it ends the gesture.</li>
+</ul>
+<details><summary>View patch for Tabbrowser.sys.mjs</summary><pre><code>@@ -10132,8 +10132,12 @@ export class Tabbrowser {
+       );
+       panel.toggleAttribute("workspace-panel", !tab.hidden);
+       panel.prepend(entry.titleBar);
+<span class="diff-add">+      panel.appendChild(entry.resizeFrame);</span>
+       browser?.addEventListener("focus", entry.activate);
+       Object.assign(entry, { browser, panel, active: false });
+<span class="diff-add">+      if (entry.geometry) {</span>
+<span class="diff-add">+        this.#applyWorkspaceGeometry(entry);</span>
+<span class="diff-add">+      }</span>
+       if (
+         browser &amp;&amp;
+         !tab.hidden &amp;&amp;
+@@ -10147,6 +10151,8 @@ export class Tabbrowser {
+ 
+   #detachWorkspacePanel(entry) {
+     entry.browser?.removeEventListener("focus", entry.activate);
+<span class="diff-add">+    entry.cancelResize();</span>
+<span class="diff-add">+    entry.resizeFrame.remove();</span>
+     entry.titleBar.remove();
+     if (!entry.browser) {
+       entry.panel.remove();
+@@ -10158,6 +10164,8 @@ export class Tabbrowser {
+       "--workspace-start-y",
+       "--workspace-x",
+       "--workspace-y",
+<span class="diff-add">+      "--workspace-width",</span>
+<span class="diff-add">+      "--workspace-height",</span>
+       "--workspace-z",
+     ]) {
+       entry.panel.style.removeProperty(property);
+@@ -10210,12 +10218,12 @@ export class Tabbrowser {
+     }
+     const active = show &amp;&amp; !this.document.hidden;
+     for (const [tab, entry] of this.#workspaceTabs) {
+<span class="diff-add">+      const visible = active &amp;&amp; !tab.hidden &amp;&amp; !tab.closing;</span>
+<span class="diff-add">+      if (!visible) {</span>
+<span class="diff-add">+        entry.cancelResize();</span>
+<span class="diff-add">+      }</span>
+       if (entry.browser) {
+<span class="diff-remove">-        this.#setWorkspaceTabActivity(</span>
+<span class="diff-remove">-          tab,</span>
+<span class="diff-remove">-          entry,</span>
+<span class="diff-remove">-          active &amp;&amp; !tab.hidden &amp;&amp; !tab.closing</span>
+<span class="diff-remove">-        );</span>
+<span class="diff-add">+        this.#setWorkspaceTabActivity(tab, entry, visible);</span>
+       }
+     }
+   }
+@@ -10252,6 +10260,136 @@ export class Tabbrowser {
+     }
+   }
+ 
+<span class="diff-add">+  #applyWorkspaceGeometry({ panel, geometry }) {</span>
+<span class="diff-add">+    for (const [property, value] of Object.entries(geometry)) {</span>
+<span class="diff-add">+      panel.style.setProperty(`--workspace-${property}`, `${value}px`);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #addWorkspaceResizeHandles(entry, focusBrowser) {</span>
+<span class="diff-add">+    const html = "http://www.w3.org/1999/xhtml";</span>
+<span class="diff-add">+    const frame = this.document.createElementNS(html, "div");</span>
+<span class="diff-add">+    frame.className = "workspace-resize-frame";</span>
+<span class="diff-add">+    frame.setAttribute("aria-hidden", "true");</span>
+<span class="diff-add">+    for (const direction of ["n", "ne", "e", "se", "s", "sw", "w", "nw"]) {</span>
+<span class="diff-add">+      const handle = this.document.createElementNS(html, "div");</span>
+<span class="diff-add">+      handle.className = "workspace-resize-handle";</span>
+<span class="diff-add">+      handle.dataset.direction = direction;</span>
+<span class="diff-add">+      frame.appendChild(handle);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    entry.resizeFrame = frame;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    let resize;</span>
+<span class="diff-add">+    frame.addEventListener("pointerdown", event =&gt; {</span>
+<span class="diff-add">+      const handle = event.target;</span>
+<span class="diff-add">+      const direction = handle.dataset.direction;</span>
+<span class="diff-add">+      if (event.button != 0 || !event.isPrimary || resize || !direction) {</span>
+<span class="diff-add">+        return;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      event.preventDefault();</span>
+<span class="diff-add">+      focusBrowser();</span>
+<span class="diff-add">+      const bounds = this.tabpanels.getBoundingClientRect();</span>
+<span class="diff-add">+      const rect = entry.panel.getBoundingClientRect();</span>
+<span class="diff-add">+      const style = this.documentGlobal.getComputedStyle(entry.panel);</span>
+<span class="diff-add">+      const rtl = style.direction == "rtl";</span>
+<span class="diff-add">+      resize = {</span>
+<span class="diff-add">+        handle,</span>
+<span class="diff-add">+        id: event.pointerId,</span>
+<span class="diff-add">+        startX: event.clientX,</span>
+<span class="diff-add">+        startY: event.clientY,</span>
+<span class="diff-add">+        direction,</span>
+<span class="diff-add">+        bounds,</span>
+<span class="diff-add">+        rect,</span>
+<span class="diff-add">+        rtl,</span>
+<span class="diff-add">+        minWidth: Math.min(</span>
+<span class="diff-add">+          bounds.width,</span>
+<span class="diff-add">+          parseFloat(style.getPropertyValue("--workspace-min-width"))</span>
+<span class="diff-add">+        ),</span>
+<span class="diff-add">+        minHeight: Math.min(</span>
+<span class="diff-add">+          bounds.height,</span>
+<span class="diff-add">+          parseFloat(style.getPropertyValue("--workspace-min-height"))</span>
+<span class="diff-add">+        ),</span>
+<span class="diff-add">+        geometry: entry.geometry ?? {</span>
+<span class="diff-add">+          x: rtl ? bounds.right - rect.right : rect.left - bounds.left,</span>
+<span class="diff-add">+          y: rect.top - bounds.top,</span>
+<span class="diff-add">+          width: rect.width,</span>
+<span class="diff-add">+          height: rect.height,</span>
+<span class="diff-add">+        },</span>
+<span class="diff-add">+      };</span>
+<span class="diff-add">+      handle.setPointerCapture(resize.id);</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    frame.addEventListener("pointermove", event =&gt; {</span>
+<span class="diff-add">+      if (event.pointerId != resize?.id) {</span>
+<span class="diff-add">+        return;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      const { bounds, rect, direction, rtl, minWidth, minHeight } = resize;</span>
+<span class="diff-add">+      const deltaX = event.clientX - resize.startX;</span>
+<span class="diff-add">+      const deltaY = event.clientY - resize.startY;</span>
+<span class="diff-add">+      const geometry = { ...resize.geometry };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      if (deltaX &amp;&amp; /[ew]/.test(direction)) {</span>
+<span class="diff-add">+        let { left, right } = rect;</span>
+<span class="diff-add">+        if (direction.includes("w")) {</span>
+<span class="diff-add">+          left = Math.max(</span>
+<span class="diff-add">+            bounds.left,</span>
+<span class="diff-add">+            Math.min(left + deltaX, right - minWidth)</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+        } else {</span>
+<span class="diff-add">+          right = Math.min(</span>
+<span class="diff-add">+            bounds.right,</span>
+<span class="diff-add">+            Math.max(right + deltaX, left + minWidth)</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+        geometry.x = rtl ? bounds.right - right : left - bounds.left;</span>
+<span class="diff-add">+        geometry.width = right - left;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      if (deltaY &amp;&amp; /[ns]/.test(direction)) {</span>
+<span class="diff-add">+        let { top, bottom } = rect;</span>
+<span class="diff-add">+        if (direction.includes("n")) {</span>
+<span class="diff-add">+          top = Math.max(</span>
+<span class="diff-add">+            bounds.top,</span>
+<span class="diff-add">+            Math.min(top + deltaY, bottom - minHeight)</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+        } else {</span>
+<span class="diff-add">+          bottom = Math.min(</span>
+<span class="diff-add">+            bounds.bottom,</span>
+<span class="diff-add">+            Math.max(bottom + deltaY, top + minHeight)</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+        geometry.y = top - bounds.top;</span>
+<span class="diff-add">+        geometry.height = bottom - top;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      const previous = entry.geometry ?? resize.geometry;</span>
+<span class="diff-add">+      if (Object.keys(geometry).some(key =&gt; geometry[key] != previous[key])) {</span>
+<span class="diff-add">+        entry.geometry = geometry;</span>
+<span class="diff-add">+        this.#applyWorkspaceGeometry(entry);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    entry.cancelResize = () =&gt; {</span>
+<span class="diff-add">+      if (resize) {</span>
+<span class="diff-add">+        const { handle, id } = resize;</span>
+<span class="diff-add">+        resize = null;</span>
+<span class="diff-add">+        if (handle.hasPointerCapture(id)) {</span>
+<span class="diff-add">+          handle.releasePointerCapture(id);</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+    const endResize = event =&gt; {</span>
+<span class="diff-add">+      if (event.pointerId == resize?.id) {</span>
+<span class="diff-add">+        entry.cancelResize();</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+    frame.addEventListener("pointerup", endResize);</span>
+<span class="diff-add">+    frame.addEventListener("pointercancel", endResize);</span>
+<span class="diff-add">+    frame.addEventListener("lostpointercapture", endResize);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   #createWorkspaceTitleBar(tab) {
+     const html = "http://www.w3.org/1999/xhtml";
+     const titleBar = this.document.createElementNS(html, "div");
+@@ -10325,6 +10463,16 @@ export class Tabbrowser {
+       const x = Math.max(0, Math.min(event.clientX - drag.offsetX, drag.maxX));
+       const y = Math.max(0, Math.min(event.clientY - drag.offsetY, drag.maxY));
+       const inlineStart = drag.rtl ? drag.maxX - x : x;
+<span class="diff-add">+      if (entry.geometry) {</span>
+<span class="diff-add">+        if (drag.maxX &gt; 0) {</span>
+<span class="diff-add">+          entry.geometry.x = inlineStart;</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+        if (drag.maxY &gt; 0) {</span>
+<span class="diff-add">+          entry.geometry.y = y;</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+        this.#applyWorkspaceGeometry(entry);</span>
+<span class="diff-add">+        return;</span>
+<span class="diff-add">+      }</span>
+       const { panel } = entry;
+       panel.style.setProperty(
+         "--workspace-x",
+@@ -10347,6 +10495,7 @@ export class Tabbrowser {
+     title.addEventListener("pointercancel", endDrag);
+     title.addEventListener("lostpointercapture", endDrag);
+ 
+<span class="diff-add">+    this.#addWorkspaceResizeHandles(entry, focusBrowser);</span>
+     return entry;
+   }
+ </code></pre></details>
+</section>
+<h3>Window frame and workspace bounds</h3>
+<section><h4><a href="../Peak-Desktop-Environment/browser/themes/shared/tabbrowser/content-area.css"><code>content-area.css</code></a></h4>
+<p>Lays out the tab windows and their contents. The workspace now supplies the positioning bounds. CSS uses each tab’s preferred dimensions to calculate the size that fits, then brings its position inside the workspace. The preferred rectangle stays available when the workspace grows again.</p>
+<p>A 6-pixel frame surrounds the title and page. The four edges have horizontal or vertical resize cursors. The four corners have diagonal cursors and L-shaped hit areas that leave the adjacent page controls and scrollbars accessible.</p>
+<details><summary>View patch for content-area.css</summary><pre><code>@@ -417,21 +417,34 @@
+     color-scheme: env(-moz-content-preferred-color-scheme);
+   }
+ 
+<span class="diff-remove">-  .workspace-titlebar {</span>
+<span class="diff-add">+  &amp;[workspace] {</span>
+<span class="diff-add">+    position: relative;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  .workspace-titlebar,</span>
+<span class="diff-add">+  .workspace-resize-frame {</span>
+     display: none;
+   }
+ 
+   :root:not([inDOMFullscreen]) &amp;[workspace] &gt; [workspace-panel] {
+<span class="diff-add">+    --workspace-min-width: 240px;</span>
+<span class="diff-add">+    --workspace-min-height: 120px;</span>
+<span class="diff-add">+    --workspace-used-width: min(100%, max(var(--workspace-min-width), var(--workspace-width, 62%)));</span>
+<span class="diff-add">+    --workspace-used-height: min(100%, max(var(--workspace-min-height), var(--workspace-height, 65%)));</span>
+<span class="diff-add">+    --workspace-resize-edge: 6px;</span>
+<span class="diff-add">+    --workspace-resize-corner: 12px;</span>
+<span class="diff-add">+</span>
+     -moz-subtree-hidden-only-visually: 0;
+     position: absolute;
+<span class="diff-remove">-    inset-block-start: var(--workspace-y, var(--workspace-start-y));</span>
+<span class="diff-remove">-    inset-inline-start: var(--workspace-x, var(--workspace-start-x));</span>
+<span class="diff-remove">-    inline-size: 62%;</span>
+<span class="diff-remove">-    block-size: 65%;</span>
+<span class="diff-add">+    inset-block-start: min(var(--workspace-y, var(--workspace-start-y)), 100% - var(--workspace-used-height));</span>
+<span class="diff-add">+    inset-inline-start: min(var(--workspace-x, var(--workspace-start-x)), 100% - var(--workspace-used-width));</span>
+<span class="diff-add">+    inline-size: var(--workspace-used-width);</span>
+<span class="diff-add">+    block-size: var(--workspace-used-height);</span>
+     box-sizing: border-box;
+     display: flex;
+     flex-direction: column;
+     overflow: clip;
+<span class="diff-add">+    padding: var(--workspace-resize-edge);</span>
+     border: var(--border-width) solid var(--border-color);
+     border-radius: var(--border-radius-medium);
+     background: var(--toolbar-background-color);
+@@ -493,6 +506,89 @@
+         mask: url("chrome://global/skin/icons/close.svg") center / contain no-repeat;
+       }
+     }
+<span class="diff-add">+</span>
+<span class="diff-add">+    &gt; .workspace-resize-frame {</span>
+<span class="diff-add">+      display: block;</span>
+<span class="diff-add">+      position: absolute;</span>
+<span class="diff-add">+      inset: 0;</span>
+<span class="diff-add">+      z-index: 1;</span>
+<span class="diff-add">+      pointer-events: none;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    .workspace-resize-handle {</span>
+<span class="diff-add">+      position: absolute;</span>
+<span class="diff-add">+      pointer-events: auto;</span>
+<span class="diff-add">+      touch-action: none;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="n"],</span>
+<span class="diff-add">+      &amp;[data-direction="s"] {</span>
+<span class="diff-add">+        inset-inline: var(--workspace-resize-corner);</span>
+<span class="diff-add">+        block-size: var(--workspace-resize-edge);</span>
+<span class="diff-add">+        cursor: ns-resize;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="e"],</span>
+<span class="diff-add">+      &amp;[data-direction="w"] {</span>
+<span class="diff-add">+        inset-block: var(--workspace-resize-corner);</span>
+<span class="diff-add">+        inline-size: var(--workspace-resize-edge);</span>
+<span class="diff-add">+        cursor: ew-resize;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction^="n"] {</span>
+<span class="diff-add">+        top: 0;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction^="s"] {</span>
+<span class="diff-add">+        bottom: 0;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction$="w"] {</span>
+<span class="diff-add">+        left: 0;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction$="e"] {</span>
+<span class="diff-add">+        right: 0;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="nw"],</span>
+<span class="diff-add">+      &amp;[data-direction="ne"],</span>
+<span class="diff-add">+      &amp;[data-direction="sw"],</span>
+<span class="diff-add">+      &amp;[data-direction="se"] {</span>
+<span class="diff-add">+        inline-size: var(--workspace-resize-corner);</span>
+<span class="diff-add">+        block-size: var(--workspace-resize-corner);</span>
+<span class="diff-add">+        /* Keep the grip in the frame and away from the title and scrollbars. */</span>
+<span class="diff-add">+        clip-path: polygon(</span>
+<span class="diff-add">+          0 0,</span>
+<span class="diff-add">+          100% 0,</span>
+<span class="diff-add">+          100% var(--workspace-resize-edge),</span>
+<span class="diff-add">+          var(--workspace-resize-edge) var(--workspace-resize-edge),</span>
+<span class="diff-add">+          var(--workspace-resize-edge) 100%,</span>
+<span class="diff-add">+          0 100%</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="nw"],</span>
+<span class="diff-add">+      &amp;[data-direction="se"] {</span>
+<span class="diff-add">+        cursor: nwse-resize;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="ne"],</span>
+<span class="diff-add">+      &amp;[data-direction="sw"] {</span>
+<span class="diff-add">+        cursor: nesw-resize;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="ne"] {</span>
+<span class="diff-add">+        scale: -1 1;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="sw"] {</span>
+<span class="diff-add">+        scale: 1 -1;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;[data-direction="se"] {</span>
+<span class="diff-add">+        scale: -1;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+   }
+ 
+   .split-view-panel {</code></pre></details>
+</section>
+<h3>Regression coverage</h3>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js"><code>browser_tab_workspace.js</code></a></h4>
+<p>Exercises the workspace in a real browser window. The new <code>test_WorkspacePanelResize</code> task drags an exposed edge of a rear tab and checks the page’s viewport width while the pointer is still held. It also checks selection, pointer capture and release, and the other tab’s position and size.</p>
+<p>Corner drags exercise the minimum dimensions and workspace boundaries. The test shrinks and grows the outer browser, then unloads and restores the resized tab. It compares the resulting rectangles for the live panel, the placeholder, and the restored panel.</p>
+<details><summary>View patch for browser_tab_workspace.js</summary><pre><code>@@ -370,3 +370,169 @@ add_task(async function test_WorkspacePanelActivationAndDrag() {
+     await SpecialPowers.popPrefEnv();
+   }
+ });
+<span class="diff-add">+</span>
+<span class="diff-add">+add_task(async function test_WorkspacePanelResize() {</span>
+<span class="diff-add">+  const win = await BrowserTestUtils.openNewBrowserWindow();</span>
+<span class="diff-add">+  const tabbrowser = win.gBrowser;</span>
+<span class="diff-add">+  const deck = tabbrowser.tabpanels;</span>
+<span class="diff-add">+  const first = tabbrowser.selectedTab;</span>
+<span class="diff-add">+  const url = "https://example.com/";</span>
+<span class="diff-add">+  const loaded = BrowserTestUtils.browserLoaded(</span>
+<span class="diff-add">+    first.linkedBrowser,</span>
+<span class="diff-add">+    false,</span>
+<span class="diff-add">+    url</span>
+<span class="diff-add">+  );</span>
+<span class="diff-add">+  BrowserTestUtils.startLoadingURIString(first.linkedBrowser, url);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  const assertNear = (actual, expected, message) =&gt; {</span>
+<span class="diff-add">+    Assert.lessOrEqual(Math.abs(actual - expected), 1, message);</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+  const assertRect = (actual, expected, message) =&gt; {</span>
+<span class="diff-add">+    for (const property of ["left", "top", "width", "height"]) {</span>
+<span class="diff-add">+      assertNear(</span>
+<span class="diff-add">+        actual[property],</span>
+<span class="diff-add">+        expected[property],</span>
+<span class="diff-add">+        `${message} (${property})`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+  const resizeBrowser = async (width, height) =&gt; {</span>
+<span class="diff-add">+    win.resizeTo(width, height);</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt;</span>
+<span class="diff-add">+        Math.abs(win.outerWidth - width) &lt;= 1 &amp;&amp;</span>
+<span class="diff-add">+        Math.abs(win.outerHeight - height) &lt;= 1,</span>
+<span class="diff-add">+      "The outer browser reaches the requested size"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    await loaded;</span>
+<span class="diff-add">+    await resizeBrowser(900, 700);</span>
+<span class="diff-add">+    const second = await BrowserTestUtils.openNewForegroundTab(</span>
+<span class="diff-add">+      tabbrowser,</span>
+<span class="diff-add">+      "data:text/html,&lt;!doctype html&gt;&lt;title&gt;Second page&lt;/title&gt;"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const panel = tabbrowser.getPanel(first.linkedBrowser);</span>
+<span class="diff-add">+    const otherPanel = tabbrowser.getPanel(second.linkedBrowser);</span>
+<span class="diff-add">+    const otherRect = otherPanel.getBoundingClientRect();</span>
+<span class="diff-add">+    const viewportWidth = () =&gt;</span>
+<span class="diff-add">+      SpecialPowers.spawn(first.linkedBrowser, [], () =&gt; content.innerWidth);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const pointerId = win.windowUtils.DEFAULT_MOUSE_POINTER_ID;</span>
+<span class="diff-add">+    const dragHandle = async (direction, offsetX, offsetY, move) =&gt; {</span>
+<span class="diff-add">+      const handle = panel.querySelector(`[data-direction="${direction}"]`);</span>
+<span class="diff-add">+      const { left, top } = handle.getBoundingClientRect();</span>
+<span class="diff-add">+      const x = left + offsetX;</span>
+<span class="diff-add">+      const y = top + offsetY;</span>
+<span class="diff-add">+      Assert.equal(win.document.elementFromPoint(x, y), handle, "Hit the grip");</span>
+<span class="diff-add">+      EventUtils.synthesizeMouseAtPoint(x, y, { type: "mousedown" }, win);</span>
+<span class="diff-add">+      let endX = x;</span>
+<span class="diff-add">+      let endY = y;</span>
+<span class="diff-add">+      try {</span>
+<span class="diff-add">+        Assert.ok(</span>
+<span class="diff-add">+          handle.hasPointerCapture(pointerId),</span>
+<span class="diff-add">+          "The grip captures the pointer"</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+        await move((clientX, clientY) =&gt; {</span>
+<span class="diff-add">+          endX = clientX;</span>
+<span class="diff-add">+          endY = clientY;</span>
+<span class="diff-add">+          EventUtils.synthesizeMouseAtPoint(</span>
+<span class="diff-add">+            endX,</span>
+<span class="diff-add">+            endY,</span>
+<span class="diff-add">+            { type: "mousemove" },</span>
+<span class="diff-add">+            win</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+        }, x, y);</span>
+<span class="diff-add">+      } finally {</span>
+<span class="diff-add">+        EventUtils.synthesizeMouseAtPoint(endX, endY, { type: "mouseup" }, win);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      Assert.ok(!handle.hasPointerCapture(pointerId), "Release ends resizing");</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const start = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    const startViewportWidth = await viewportWidth();</span>
+<span class="diff-add">+    await dragHandle("w", 3, 80, async (move, x, y) =&gt; {</span>
+<span class="diff-add">+      move(x - 24, y);</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        tabbrowser.selectedTab,</span>
+<span class="diff-add">+        first,</span>
+<span class="diff-add">+        "Resizing raises the rear tab"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      await TestUtils.waitForCondition(</span>
+<span class="diff-add">+        async () =&gt; (await viewportWidth()) == startViewportWidth + 24,</span>
+<span class="diff-add">+        "The page viewport resizes while the grip is held"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    const wider = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    assertNear(wider.width, start.width + 24, "The west edge changes width");</span>
+<span class="diff-add">+    assertNear(wider.right, start.right, "The east edge stays fixed");</span>
+<span class="diff-add">+    assertNear(wider.height, start.height, "The height stays fixed");</span>
+<span class="diff-add">+    assertRect(</span>
+<span class="diff-add">+      otherPanel.getBoundingClientRect(),</span>
+<span class="diff-add">+      otherRect,</span>
+<span class="diff-add">+      "The other tab keeps its geometry"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await dragHandle("nw", 8, 3, move =&gt;</span>
+<span class="diff-add">+      move(wider.right - 10, wider.bottom - 10)</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const smallest = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    assertNear(smallest.width, 240, "The corner stops at the minimum width");</span>
+<span class="diff-add">+    assertNear(smallest.height, 120, "The corner stops at the minimum height");</span>
+<span class="diff-add">+    assertNear(smallest.right, wider.right, "The right edge stays fixed");</span>
+<span class="diff-add">+    assertNear(smallest.bottom, wider.bottom, "The bottom edge stays fixed");</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const bounds = deck.getBoundingClientRect();</span>
+<span class="diff-add">+    await dragHandle("se", 4, 9, move =&gt;</span>
+<span class="diff-add">+      move(bounds.right - 1, bounds.bottom - 1)</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const expanded = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    assertNear(expanded.right, bounds.right, "The east edge stops at the workspace");</span>
+<span class="diff-add">+    assertNear(expanded.bottom, bounds.bottom, "The south edge stops at the workspace");</span>
+<span class="diff-add">+    assertNear(expanded.left, smallest.left, "The left edge stays fixed");</span>
+<span class="diff-add">+    assertNear(expanded.top, smallest.top, "The top edge stays fixed");</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await dragHandle("nw", 8, 3, move =&gt; move(bounds.left + 1, bounds.top + 1));</span>
+<span class="diff-add">+    const preferred = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    const { outerWidth, outerHeight } = win;</span>
+<span class="diff-add">+    win.resizeTo(outerWidth - 150, outerHeight - 150);</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt; {</span>
+<span class="diff-add">+      const { width, height } = deck.getBoundingClientRect();</span>
+<span class="diff-add">+      return width &lt; preferred.width &amp;&amp; height &lt; preferred.height;</span>
+<span class="diff-add">+    }, "The workspace shrinks below the preferred size");</span>
+<span class="diff-add">+    const fitted = panel.getBoundingClientRect();</span>
+<span class="diff-add">+    const smallerBounds = deck.getBoundingClientRect();</span>
+<span class="diff-add">+    assertRect(fitted, smallerBounds, "The rectangle fits the smaller workspace");</span>
+<span class="diff-add">+    await resizeBrowser(outerWidth, outerHeight);</span>
+<span class="diff-add">+    assertRect(</span>
+<span class="diff-add">+      panel.getBoundingClientRect(),</span>
+<span class="diff-add">+      preferred,</span>
+<span class="diff-add">+      "Growing the workspace restores the rectangle"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, second);</span>
+<span class="diff-add">+    await tabbrowser.prepareDiscardBrowser(first);</span>
+<span class="diff-add">+    Assert.ok(tabbrowser.discardBrowser(first), "Unload the resized tab");</span>
+<span class="diff-add">+    const placeholder = [...deck.querySelectorAll("[workspace-panel]")].find(</span>
+<span class="diff-add">+      element =&gt; element != otherPanel</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    assertRect(</span>
+<span class="diff-add">+      placeholder.getBoundingClientRect(),</span>
+<span class="diff-add">+      preferred,</span>
+<span class="diff-add">+      "The placeholder keeps the rectangle"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const restored = BrowserTestUtils.waitForEvent(first, "SSTabRestored");</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, () =&gt; {</span>
+<span class="diff-add">+      placeholder.querySelector(".workspace-title").click();</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    await restored;</span>
+<span class="diff-add">+    assertRect(</span>
+<span class="diff-add">+      tabbrowser.getPanel(first.linkedBrowser).getBoundingClientRect(),</span>
+<span class="diff-add">+      preferred,</span>
+<span class="diff-add">+      "The restored panel keeps the rectangle"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    await BrowserTestUtils.closeWindow(win);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+});</span></code></pre></details>
+</section>
+<h2>Focused regression test</h2>
+<p>From the fork’s root, run the workspace test. The recorded headless run passed all 135 assertions.</p>
+<pre><code>./mach mochitest --headless browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js</code></pre>

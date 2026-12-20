@@ -1,0 +1,39 @@
+<header><h1>Peak OS documentation</h1></header>
+<p class="intro">
+          Peak OS is a Debian-based operating system designed around a customized Firefox browser
+          and locally hosted system applications.
+        </p>
+<h2>Current milestone</h2>
+<p>
+          System Settings is the first application. Its Wi-Fi module uses the
+          <code>peakd</code> daemon. The default runtime uses a simulated adapter, and the explicit
+          Linux development runtime can scan, join, and manage private saved networks through
+          NetworkManager. Milestone 0.6 adds
+          <a href="#wifi-settings--internet">internet checks and captive portal recovery</a>. Use
+          the simulator to practice Wi-Fi workflows and recovery scenarios without hardware.
+        </p>
+<div class="links">
+<a href="#getting-started"><strong>Get started</strong><span>Install and run the simulator.</span></a>
+<a href="#wifi-settings"><strong>Try Wi-Fi settings</strong><span>Find demo passwords and scenarios.</span></a>
+<a href="#architecture"><strong>Explore the architecture</strong><span>Follow requests from the browser to the hardware boundary.</span></a>
+<a href="#wifi-api"><strong>Read the Wi-Fi API</strong><span>See the shared contract and examples.</span></a>
+</div>
+<h2>Project philosophy</h2>
+<ul>
+<li>
+            Boot into the browser on a minimal Linux installation without a traditional desktop
+            environment.
+          </li>
+<li>
+            Run essential applications and documentation locally and make them accessible offline.
+          </li>
+<li>
+            Keep system integration behind one narrow shared daemon, with application-specific
+            permissions.
+          </li>
+<li>Give system applications a consistent, accessible visual identity.</li>
+</ul>
+<p>
+          See the <a href="#roadmap">roadmap</a> for the current boundaries and the planned
+          Debian integration.
+        </p>

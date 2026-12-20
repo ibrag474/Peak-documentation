@@ -1,0 +1,108 @@
+<header>
+<svg aria-hidden="true" class="contour" preserveaspectratio="xMaxYMid slice" viewbox="0 0 540 310">
+<defs><path d="M-50 342 Q125 315 189 200 T325 95 Q392 102 430 35 T605 -70" fill="none" id="ridge" stroke="#76c4ae" stroke-width="1.1"></path></defs>
+<use href="#ridge" y="-75"></use><use href="#ridge" y="-60"></use><use href="#ridge" y="-45"></use><use href="#ridge" y="-30"></use><use href="#ridge" y="-15"></use><use href="#ridge"></use><use href="#ridge" y="15"></use><use href="#ridge" y="30"></use><use href="#ridge" y="45"></use><use href="#ridge" y="60"></use><use href="#ridge" y="75"></use><use href="#ridge" y="90"></use><use href="#ridge" y="105"></use><use href="#ridge" y="120"></use><use href="#ridge" y="135"></use><use href="#ridge" y="150"></use><use href="#ridge" y="165"></use><use href="#ridge" y="180"></use><use href="#ridge" y="195"></use><use href="#ridge" y="210"></use><use href="#ridge" y="225"></use><use href="#ridge" y="240"></use><use href="#ridge" y="255"></use><use href="#ridge" y="270"></use>
+</svg>
+<div class="wrap">
+<div class="row"><div class="brand"><svg aria-hidden="true" height="26" viewbox="0 0 35 26" width="35"><path d="M0 24 14 1l4 7L8 24zm12 0L24 5l11 19h-8l-3-6-4 6z" fill="#9ce6c8"></path></svg>Peak OS</div><span class="small">Design proposal · v0.1</span></div>
+<h1>Application architecture</h1>
+<p>Peak System serves local web apps and provides shared device APIs. An app can also ship a separate backend for work that belongs to that app alone.</p>
+</div></header><nav aria-label="Contents"><div class="wrap"><a href="#overview">01  Overview</a><a href="#routing">02  API routing</a><a href="#delivery">03  Development &amp; installation</a></div></nav>
+<section id="overview">
+<div class="num">01 / Overview</div>
+<h2>One local server, two ways to build an app</h2>
+<p class="lead">Firefox loads each app’s HTML, CSS and JavaScript from Peak System. Both kinds of app use the same local address. Only apps with their own server-side logic need an extra process.</p>
+<figure data-request-paths="">
+<div class="tools" hidden=""><span class="label">Follow a request</span><div aria-label="Highlight a request path" class="tabs" role="group"><button aria-pressed="true" data-path="all" type="button">Both paths</button><button aria-pressed="false" data-path="wifi" type="button">Wi-Fi scan</button><button aria-pressed="false" data-path="notes" type="button">Notes search</button></div></div>
+<div aria-label="Settings requests a Wi-Fi scan from Peak System, which calls NetworkManager through D-Bus. Notes requests a search through Peak System, which forwards it to the Notes backend over a Unix socket. The backend queries its own database." class="map" data-path="all" role="img">
+<div class="pair"><div class="node wifi"><b>Settings</b><span>Firefox · Wi-Fi screen</span></div><div class="node notes"><b>Notes</b><span>Firefox · Example app</span></div></div>
+<div class="pair"><div class="arrow wifi"><span>POST /api/v1/wifi/scan</span></div><div class="arrow notes"><span>GET /api/apps/notes/v1/search</span></div></div>
+<div class="hub"><b>Peak System</b>   <code>127.0.0.1:3800</code><div>Node.js + Fastify · Serves app files and routes API calls</div></div>
+<div class="pair"><div class="arrow wifi"><span>Internal call</span></div><div class="arrow notes"><span>HTTP over Unix socket</span></div></div>
+<div class="pair"><div class="node wifi"><b>Wi-Fi module</b><span>Part of Peak System</span></div><div class="node notes"><b>Notes backend</b><span>Separate, optional process</span></div></div>
+<div class="pair"><div class="arrow wifi"><span>D-Bus</span></div><div class="arrow notes"><span>SQL query</span></div></div>
+<div class="pair"><div class="node"><b>NetworkManager</b><span>Linux network service</span></div><div class="node"><b>Notes database</b><span>Per-user SQLite file</span></div></div>
+</div>
+<figcaption aria-live="polite" id="caption"><span data-path-caption="all">Arrows show requests. Responses return through Peak System. Settings receives Wi-Fi changes through a separate event stream.</span><span data-path-caption="wifi" hidden="">Settings asks Peak System to scan. The Wi-Fi module calls NetworkManager over D-Bus. When results change, Settings receives an event and fetches the latest list.</span><span data-path-caption="notes" hidden="">Notes sends a search query to Peak System. The proxy forwards it to the Notes socket. The Notes backend queries SQLite and returns matching records through the proxy.</span></figcaption>
+</figure>
+<div class="cols">
+<div><h3 class="accent">Default · Shared API only</h3><p>Settings ships a frontend. Peak System handles Wi-Fi because other system interfaces may need the same device state. NetworkManager owns saved networks and credentials.</p></div>
+<div><h3 class="alt">Optional · App backend</h3><p>Notes illustrates an app with its own search index and database. Its backend owns that logic. Its frontend can still call shared APIs when authorized.</p></div>
+</div>
+</section>
+<section id="routing">
+<div class="num">02 / API routing</div>
+<h2>Where each request goes</h2>
+<p class="lead">Peak System reserves separate paths for device functions and app-specific APIs. It serves only each app’s public files. Backend code, configuration and databases stay outside that directory.</p>
+<table aria-label="Proposed route examples">
+<thead><tr><th>Request</th><th>Handler</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td><code>GET /settings/wifi</code></td><td>Static server</td><td>Loads the Settings entry page, including on a direct refresh.</td></tr>
+<tr><td><code>GET /api/v1/wifi</code></td><td>Wi-Fi module</td><td>Returns radio state, current connection and known scan results.</td></tr>
+<tr><td><code>POST /api/v1/wifi/scan</code></td><td>Wi-Fi module</td><td>Requests a scan. A successful response means the request was accepted.</td></tr>
+<tr><td><code>GET /api/v1/events</code></td><td>Event stream</td><td>Reports changes using server-sent events. Settings refreshes its Wi-Fi state.</td></tr>
+<tr><td><code>GET /notes/</code></td><td>Static server</td><td>Loads the example Notes frontend.</td></tr>
+<tr><td><code>GET /api/apps/notes/v1/search?q=trip</code></td><td>Reverse proxy</td><td>Forwards <code>GET /v1/search?q=trip</code> to the registered Notes backend.</td></tr>
+</tbody></table>
+<h3>How an app opts in</h3>
+<p>The installer registers a public directory for each trusted app. An optional backend entry names a local socket. Peak System resolves that name inside a private per-user runtime directory. The browser never supplies a forwarding destination.</p>
+<div class="cols">
+<div><pre aria-label="Settings registration">{
+  "id": "settings",
+  "publicDir": "web"
+}</pre></div>
+<div><pre aria-label="Notes registration">{
+  "id": "notes",
+  "publicDir": "web",
+  "backend": { "socket": "notes.sock" }
+}</pre></div>
+</div>
+<p>The proposed installer resolves <code>web</code> relative to each app’s installation directory. It rejects duplicate IDs, reserved paths and invalid socket names. The proxy strips the app prefix and forwards only approved methods and headers.</p>
+<h3>What happens if the backend fails?</h3>
+<p>Return <code>404</code> for an unknown API route, <code>503</code> for an unavailable backend and <code>504</code> for a timeout. Notes can offer a retry while Settings continues to work. A failure of Peak System itself affects all apps served through it.</p>
+<aside><b>Trust boundary for the first release</b>Only trusted, bundled apps may share this origin. All paths on this origin share the same browser security boundary. A separate process under the same Linux user also shares that user’s access. Third-party code needs a separate isolation and permission design before installation is enabled.</aside>
+</section>
+<section id="delivery">
+<div class="num">03 / Development &amp; installation</div>
+<h2>Ship Wi-Fi Settings first</h2>
+<p class="lead">Build the Settings frontend and Peak System together. Reserve the app API path now. Add the proxy and a separate service when the first app needs its own backend. Notes is an example, outside the Wi-Fi release.</p>
+<div class="cols">
+<div><h3>Develop locally</h3>
+<ol><li>Keep the React and TypeScript frontend in <code>apps/settings/</code> and the Node.js service in <code>services/peak-system/</code>.</li>
+<li>Use Vite on port <code>5173</code> and proxy <code>/api/</code> to Peak System on <code>127.0.0.1:3800</code>. Use relative URLs in app code.</li>
+<li>Start with mock networks. On Linux, switch to a D-Bus adapter and test scanning, connecting, disconnecting and forgetting a network.</li></ol></div>
+<div><h3>Build and install</h3>
+<ol><li>Compile the frontend with its app base path. Build Peak System and include its production dependencies.</li>
+<li>Copy the build outputs to the paths below. Register Settings and install Peak System as a systemd user service.</li>
+<li>Start Peak System at login. Open <code>http://127.0.0.1:3800/settings/wifi</code> in Firefox. The installed app works offline without Vite.</li></ol></div>
+</div>
+<h3>Proposed Linux installation layout</h3>
+<pre><em># Wi-Fi release</em>
+/opt/peak/services/peak-system/
+/opt/peak/apps/settings/web/
+/etc/peak/apps.d/settings.json
+/etc/systemd/user/peak-system.service
+
+<em># Only for an app that ships a backend</em>
+/opt/peak/apps/notes/web/
+/opt/peak/apps/notes/backend/
+/etc/peak/apps.d/notes.json
+/etc/systemd/user/peak-notes.{socket,service}
+$XDG_RUNTIME_DIR/peak/notes.sock
+$XDG_DATA_HOME/peak/notes/notes.db</pre>
+<p>For an optional backend, enable a systemd user socket. The first request starts the matching service, which accepts the inherited listening socket. The service can exit when idle. Removing the app disables its units and removes its route. Keep user data unless the user chooses to delete it.</p>
+<h3>Checks before release</h3>
+<ul>
+<li><strong>Offline startup.</strong> With Wi-Fi off, open Settings and reload its direct URL. Confirm that all assets load locally and the radio can be enabled.</li>
+<li><strong>Access control.</strong> Bind to loopback, validate the host and origin, authenticate API sessions and protect changes against cross-site requests. Verify that unrelated websites cannot change Wi-Fi settings. Keep passwords out of logs.</li>
+<li><strong>Optional backend.</strong> When supported, stop the example service and verify that failure or restart leaves Wi-Fi usable. Check that public routes cannot serve backend files.</li>
+</ul>
+<aside><b>Scope and assumptions</b>The plan assumes Linux with systemd, NetworkManager and one active desktop user. The distribution, package format and session authentication method remain open. App background jobs and scheduling are outside this design.</aside>
+</section>
+<footer class="wrap"><div class="label">Technical references</div>
+<a href="https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Device.Wireless.html">NetworkManager Wi-Fi API</a>
+<a href="https://nodejs.org/api/http.html#httprequestoptions-callback">Node.js HTTP</a>
+<a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html">systemd sockets</a>
+<a href="https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy">Browser origins</a>
+<a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF guidance</a>
+</footer>

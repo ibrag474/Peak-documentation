@@ -1,0 +1,91 @@
+<header><h1>Security</h1></header>
+<p class="intro">
+          Peak OS expects ordinary internet sites and system applications to share a browser. The
+          daemon checks the request boundary before granting access to Wi-Fi commands.
+        </p>
+<h2>Browser and daemon boundary</h2>
+<ul>
+<li>
+            peakd listens on IPv4 loopback, refuses root execution, and validates the HTTP Host
+            against its local origin allowlist.
+          </li>
+<li>
+            A same-origin bootstrap issues an opaque, expiring <code>HttpOnly</code>,
+            <code>SameSite=Strict</code> cookie for <code>/api/v1</code>. Wi-Fi reads and writes
+            require an authorized session.
+          </li>
+<li>
+            Writes also require the matching <code>Origin</code> and the
+            <code>X-Peak-App: settings</code> header. Fetch metadata rejects cross-site API requests
+            when the browser supplies it. The daemon does not grant CORS access.
+          </li>
+<li>
+            CSP, frame denial, same-origin resource policies, and content-sniffing protection help
+            keep remote websites from embedding or reading local system responses.
+          </li>
+<li>
+            Simulated Settings receives read, scan, check, connect, profile, and radio permissions.
+            A live Settings session receives <code>wifi:read</code>, <code>wifi:scan</code> and
+            <code>wifi:check</code>. Explicit connection mode adds <code>wifi:connect</code>.
+            Saved-network mode also adds <code>wifi:profiles</code>. Starting with
+            <code>--radio</code> adds <code>wifi:manage</code> for the Wi-Fi switch.
+          </li>
+</ul>
+<h2>Captive portal boundary</h2>
+<p>
+          Settings exposes a fixed link to
+          <code>http://detectportal.firefox.com/canonical.html</code>
+          only for a live captive connection. Clicking it opens a separate tab with no opener or
+          referrer. The HTTP request intentionally allows the network to redirect the browser. Treat
+          the destination as untrusted. Verify the venue and site before sharing information.
+          Settings accepts no portal URLs or portal credentials. It never frames an external page.
+        </p>
+<p>
+          A user-requested recheck can contact NetworkManager's configured destination using its
+          existing system policy. The daemon never enables checks. Simulated checks stay local.
+        </p>
+<h2>Credential handling</h2>
+<p>
+          A Wi-Fi password is sent only in a JSON body. The browser clears its password field on
+          submit or when the dialog is dismissed. The daemon disables request logging, returns
+          generic validation messages, and excludes secrets from snapshots and events. The simulator
+          validates against fictional fixtures. For live connections peakd passes the password to
+          its helper over an anonymous pipe. The helper sends it directly to NetworkManager in a
+          volatile profile scoped to the launching Linux user. Saved-network mode asks
+          NetworkManager to persist the profile only after the join succeeds. The helper uses
+          <code>GetSettings</code>, which excludes secrets. NetworkManager retains existing
+          credentials when updating a saved preference. Peak OS stores no live Wi-Fi passwords.
+        </p>
+<h2>Live developer session</h2>
+<p>
+          The interactive daemon creates a random credential for its lifetime and presents it on the
+          local terminal. Firefox submits it through HTTP Basic authentication on loopback. The
+          same-origin bootstrap then creates a scoped session cookie. The live radio endpoint
+          accepts a Boolean and writes only NetworkManager's <code>WirelessEnabled</code>
+          property. NetworkManager enforces existing Polkit permissions for Wi-Fi operations.
+          Saved-network mode independently verifies exclusive ownership by the desktop user and
+          excludes system-wide and unsupported profiles. A join that creates a saved profile
+          requires both connection and profile permissions. Version checks guard profile edits
+          against concurrent changes.
+        </p>
+<p>
+          Temporary activations are bound to the helper's private D-Bus client. Cancelling or
+          stopping peakd ends that activation. Automatically saved credentials stay in
+          NetworkManager after the helper exits. NetworkManager manages subsequent saved-profile
+          activations.
+        </p>
+<h2>Threat model and known limitations</h2>
+<p>
+          The guards target hostile internet sites, cross-site requests, DNS rebinding, framing, and
+          untrusted scan data. The simulated session permits callers who can prove access to the
+          local Settings origin. It cannot identify an OS user or distinguish trusted from hostile
+          local processes that can send their own HTTP headers. All pages on the same origin share
+          browser authority, so any future page receiving a new permission scope needs an
+          authenticated identity boundary.
+        </p>
+<p>
+          The HTTP service uses plain loopback HTTP. The developer credential proves access to the
+          launching terminal. A packaged system needs an authenticated OS session and narrowly
+          scoped Polkit actions for persistent Wi-Fi configuration changes. The service exposes only
+          its typed Wi-Fi API.
+        </p>

@@ -1,0 +1,1181 @@
+<header>
+<h1>Tabs in windows</h1>
+<p>Peak Desktop Environment · <code>peak-01-tabs-in-windows</code> · <code>abcb1ecc2fda</code></p>
+</header>
+<p>Each visible tab has its own draggable window inside the browser’s content area. Windows
+    share the navigation toolbar. Selecting a window brings it forward and makes its page the
+    target of the address bar and browser commands.</p>
+<h2>Try it</h2>
+<p>From the built fork, launch the browser with <code>./mach run</code>. After editing the
+    frontend, run <code>./mach build faster</code> before launching again.</p>
+<ol>
+<li>Open a page, then press <kbd>Ctrl</kbd>+<kbd>T</kbd> or click the navigation toolbar’s
+      <strong>+</strong> button. The new tab opens in a second, offset window.</li>
+<li>Drag a title bar to move its window. Click the exposed part of the rear page to bring it
+      forward. Clicking a text field also places the caret in that field.</li>
+<li>Press <kbd>Ctrl</kbd>+<kbd>Tab</kbd> to cycle directly between tabs. Use the close button
+      on a title bar to close that tab.</li>
+</ol>
+<p>The workspace starts automatically in regular and private browser windows. It replaces the
+    horizontal and vertical tab strips, the All Tabs selector, and the Open Tabs sidebar.
+    Popups, taskbar tabs, and mini windows keep their specialized layouts.</p>
+<h2>Code changes</h2>
+<p>Each file links to the local source. Expand its patch to see the changes in <code>abcb1ecc2fda</code>. A leading <code class="diff-add">+</code> marks an added line and a leading <code class="diff-remove">-</code> marks a removed line.</p>
+<h3>How a tab becomes a window</h3>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tab-bar-visibility.mjs"><code>tab-bar-visibility.mjs</code></a></h4>
+<p>Decides whether to show the browser’s tab toolbar. Its startup check now marks regular and private windows with <code>workspace-window</code> and collapses their tab strip regardless of the vertical-tabs preference. Popup, taskbar, and mini windows follow their existing toolbar rules.</p>
+<details><summary>View patch for tab-bar-visibility.mjs</summary><pre><code>@@ -12,10 +12,8 @@ export const TabBarVisibility = {
+     let isTaskbarTab = document.documentElement.hasAttribute("taskbartab");
+     let isMiniWindow = document.documentElement.hasAttribute("mini-window");
+     let isSingleTabWindow = isPopup || isTaskbarTab || isMiniWindow;
+<span class="diff-remove">-</span>
+<span class="diff-remove">-    let hasVerticalTabs =</span>
+<span class="diff-remove">-      !isSingleTabWindow &amp;&amp;</span>
+<span class="diff-remove">-      Services.prefs.getBoolPref("sidebar.verticalTabs", false);</span>
+<span class="diff-add">+    let hasWorkspace = !isSingleTabWindow;</span>
+<span class="diff-add">+    document.documentElement.toggleAttribute("workspace-window", hasWorkspace);</span>
+ 
+     // When `gBrowser` has not been initialized, we're opening a new window and
+     // assume only a single tab is loading.
+@@ -23,8 +21,7 @@ export const TabBarVisibility = {
+ 
+     // To prevent tabs being lost, hiding the tabs toolbar should only work
+     // when only a single tab is visible or tabs are displayed elsewhere.
+<span class="diff-remove">-    let hideTabsToolbar =</span>
+<span class="diff-remove">-      (isSingleTabWindow &amp;&amp; hasSingleTab) || hasVerticalTabs;</span>
+<span class="diff-add">+    let hideTabsToolbar = hasWorkspace || (isSingleTabWindow &amp;&amp; hasSingleTab);</span>
+ 
+     // We only want a non-customized titlebar for popups. It should not be the
+     // case, but if a popup window contains more than one tab we re-enable</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/Tabbrowser.sys.mjs"><code>Tabbrowser.sys.mjs</code></a></h4>
+<p>Owns the tabs, their page containers, and selection in one browser window. At startup it reads <code>workspace-window</code> into the read-only <code>gBrowser.workspaceEnabled</code> property, attaches listeners, and creates a title bar for the first tab.</p>
+<ul>
+<li><code>#syncWorkspacePanel</code> pairs each tab with its panel and title bar. An unloaded tab gets a placeholder bearing its saved title. When Firefox inserts the browser, the real panel inherits the title bar, position, and stacking order. A label change updates the title, and closing the tab removes the workspace entry.</li>
+<li><code>#createWorkspaceTitleBar</code> binds activation to normal tab selection and closing to <code>removeTab</code>. Dragging captures the pointer, clamps the panel to the available area, and writes its position as percentages. Clicking an exposed input in a rear page selects that tab and preserves focus on the input.</li>
+<li><code>#updateWorkspace</code> raises the selected panel by increasing its CSS stacking order. One tab remains selected for toolbar commands while other visible pages can keep painting. Minimizing the browser releases their activity. A page entering DOM fullscreen temporarily takes over the content area. The workspace also bypasses the stock split-view panel layout.</li>
+</ul>
+<details><summary>View patch for Tabbrowser.sys.mjs</summary><pre><code>@@ -300,6 +300,17 @@ export class Tabbrowser {
+     this.document.querySelector("title").removeAttribute("data-l10n-id");
+ 
+     this.#setupEventListeners();
+<span class="diff-add">+    this.#workspaceEnabled =</span>
+<span class="diff-add">+      this.document.documentElement.hasAttribute("workspace-window");</span>
+<span class="diff-add">+    if (this.#workspaceEnabled) {</span>
+<span class="diff-add">+      this.tabContainer.addEventListener("TabOpen", this);</span>
+<span class="diff-add">+      this.tabContainer.addEventListener("TabHide", this);</span>
+<span class="diff-add">+      this.tabContainer.addEventListener("TabShow", this);</span>
+<span class="diff-add">+      this.tabContainer.addEventListener("TabAttrModified", this);</span>
+<span class="diff-add">+      this.document.addEventListener("fullscreenchange", this);</span>
+<span class="diff-add">+      this.#syncWorkspacePanel(this.selectedTab);</span>
+<span class="diff-add">+      this.#updateWorkspace();</span>
+<span class="diff-add">+    }</span>
+     this._initialized = true;
+   }
+ 
+@@ -566,6 +577,16 @@ export class Tabbrowser {
+   /** @type {MozTabSplitViewWrapper} */
+   #activeSplitView = null;
+ 
+<span class="diff-add">+  #workspaceEnabled = false;</span>
+<span class="diff-add">+  #workspaceTabs = new Map();</span>
+<span class="diff-add">+  #workspaceNextSlot = 0;</span>
+<span class="diff-add">+  #workspaceTopZ = 1;</span>
+<span class="diff-add">+  #workspaceFrontTab = null;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  get workspaceEnabled() {</span>
+<span class="diff-add">+    return this.#workspaceEnabled;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   /**
+    * The split view shown in the content area, or null if none is.
+    *
+@@ -2160,6 +2181,8 @@ export class Tabbrowser {
+     this.documentGlobal.gURLBar?.saveSelectionStateForBrowser(oldBrowser);
+ 
+     let newTab = this.getTabForBrowser(newBrowser);
+<span class="diff-add">+    this.#syncWorkspacePanel(newTab);</span>
+<span class="diff-add">+    this.#updateWorkspace(newTab);</span>
+ 
+     let timerId;
+     if (!aForceUpdate) {
+@@ -2191,7 +2214,8 @@ export class Tabbrowser {
+ 
+     if (!this.documentGlobal.gMultiProcessBrowser) {
+       oldBrowser.removeAttribute("primary");
+<span class="diff-remove">-      oldBrowser.docShellIsActive = false;</span>
+<span class="diff-add">+      oldBrowser.docShellIsActive =</span>
+<span class="diff-add">+        this.isBrowserInVisibleWorkspace(oldBrowser);</span>
+       newBrowser.setAttribute("primary", "true");
+       newBrowser.docShellIsActive = !this.document.hidden;
+     }
+@@ -2526,6 +2550,12 @@ export class Tabbrowser {
+     }
+ 
+     let newBrowser = this.getBrowserForTab(newTab);
+<span class="diff-add">+    if (</span>
+<span class="diff-add">+      this.isBrowserInVisibleWorkspace(newBrowser) &amp;&amp;</span>
+<span class="diff-add">+      this.document.activeElement == newBrowser</span>
+<span class="diff-add">+    ) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+ 
+     if (newBrowser.hasAttribute("tabDialogShowing")) {
+       newBrowser.tabDialogBox.focus();
+@@ -4529,6 +4559,9 @@ export class Tabbrowser {
+    * @param {MozTabbrowserTab[]} tabs
+    */
+   showSplitViewPanels(tabs) {
+<span class="diff-add">+    if (this.#workspaceEnabled) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+     const panels = [];
+     for (const tab of tabs) {
+       this.#insertBrowser(tab);
+@@ -9786,6 +9819,9 @@ export class Tabbrowser {
+    * @param {MozBrowser} aBrowser
+    */
+   shouldActivateDocShell(aBrowser) {
+<span class="diff-add">+    if (this.isBrowserInVisibleWorkspace(aBrowser)) {</span>
+<span class="diff-add">+      return true;</span>
+<span class="diff-add">+    }</span>
+     if (this._switcher) {
+       return this._switcher.shouldActivateDocShell(aBrowser);
+     }
+@@ -10034,6 +10070,7 @@ export class Tabbrowser {
+   }
+ 
+   on_visibilitychange() {
+<span class="diff-add">+    this.#updateWorkspace();</span>
+     if (!this._switcher) {
+       const inactive = this.document.hidden;
+       for (const browser of this.selectedBrowsers) {
+@@ -10043,6 +10080,276 @@ export class Tabbrowser {
+     }
+   }
+ 
+<span class="diff-add">+  isBrowserInVisibleWorkspace(browser) {</span>
+<span class="diff-add">+    return (</span>
+<span class="diff-add">+      this.#workspaceTabs.get(this.getTabForBrowser(browser))?.active === true</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #syncWorkspacePanel(tab) {</span>
+<span class="diff-add">+    if (!this.#workspaceEnabled || tab.closing || !tab.isConnected) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    let entry = this.#workspaceTabs.get(tab);</span>
+<span class="diff-add">+    if (!entry) {</span>
+<span class="diff-add">+      entry = this.#createWorkspaceTitleBar(tab);</span>
+<span class="diff-add">+      this.#workspaceTabs.set(tab, entry);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const browser = tab.linkedPanel ? tab.linkedBrowser : null;</span>
+<span class="diff-add">+    if (!entry.panel || entry.browser != browser) {</span>
+<span class="diff-add">+      const oldPanel = entry.panel;</span>
+<span class="diff-add">+      const panel = browser</span>
+<span class="diff-add">+        ? this.getPanel(browser)</span>
+<span class="diff-add">+        : this.document.createXULElement("vbox");</span>
+<span class="diff-add">+      if (!browser) {</span>
+<span class="diff-add">+        this.tabpanels.appendChild(panel);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      for (const property of [</span>
+<span class="diff-add">+        "--workspace-x",</span>
+<span class="diff-add">+        "--workspace-y",</span>
+<span class="diff-add">+        "--workspace-z",</span>
+<span class="diff-add">+      ]) {</span>
+<span class="diff-add">+        const value = oldPanel?.style.getPropertyValue(property);</span>
+<span class="diff-add">+        if (value) {</span>
+<span class="diff-add">+          panel.style.setProperty(property, value);</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      if (oldPanel) {</span>
+<span class="diff-add">+        this.#detachWorkspacePanel(entry);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      const slot = entry.slot % 8;</span>
+<span class="diff-add">+      panel.style.setProperty(</span>
+<span class="diff-add">+        "--workspace-start-x",</span>
+<span class="diff-add">+        `${slot ? 31 - (slot - 1) * 4 : 5}%`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      panel.style.setProperty(</span>
+<span class="diff-add">+        "--workspace-start-y",</span>
+<span class="diff-add">+        `${slot ? 23 - (slot - 1) * 2.5 : 6}%`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      panel.toggleAttribute("workspace-panel", !tab.hidden);</span>
+<span class="diff-add">+      panel.prepend(entry.titleBar);</span>
+<span class="diff-add">+      browser?.addEventListener("focus", entry.activate);</span>
+<span class="diff-add">+      Object.assign(entry, { browser, panel, active: false });</span>
+<span class="diff-add">+      if (</span>
+<span class="diff-add">+        browser &amp;&amp;</span>
+<span class="diff-add">+        !tab.hidden &amp;&amp;</span>
+<span class="diff-add">+        !this.document.hidden &amp;&amp;</span>
+<span class="diff-add">+        this.tabpanels.hasAttribute("workspace")</span>
+<span class="diff-add">+      ) {</span>
+<span class="diff-add">+        this.#setWorkspaceTabActivity(tab, entry, true);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #detachWorkspacePanel(entry) {</span>
+<span class="diff-add">+    entry.browser?.removeEventListener("focus", entry.activate);</span>
+<span class="diff-add">+    entry.titleBar.remove();</span>
+<span class="diff-add">+    if (!entry.browser) {</span>
+<span class="diff-add">+      entry.panel.remove();</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    entry.panel.removeAttribute("workspace-panel");</span>
+<span class="diff-add">+    for (const property of [</span>
+<span class="diff-add">+      "--workspace-start-x",</span>
+<span class="diff-add">+      "--workspace-start-y",</span>
+<span class="diff-add">+      "--workspace-x",</span>
+<span class="diff-add">+      "--workspace-y",</span>
+<span class="diff-add">+      "--workspace-z",</span>
+<span class="diff-add">+    ]) {</span>
+<span class="diff-add">+      entry.panel.style.removeProperty(property);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  on_TabOpen(event) {</span>
+<span class="diff-add">+    this.#syncWorkspacePanel(event.target);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  on_TabHide(event) {</span>
+<span class="diff-add">+    this.#workspaceTabs</span>
+<span class="diff-add">+      .get(event.target)</span>
+<span class="diff-add">+      ?.panel.removeAttribute("workspace-panel");</span>
+<span class="diff-add">+    this.#updateWorkspace();</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  on_TabShow(event) {</span>
+<span class="diff-add">+    this.#syncWorkspacePanel(event.target);</span>
+<span class="diff-add">+    this.#workspaceTabs</span>
+<span class="diff-add">+      .get(event.target)</span>
+<span class="diff-add">+      ?.panel.setAttribute("workspace-panel", "");</span>
+<span class="diff-add">+    this.#updateWorkspace();</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  on_TabAttrModified(event) {</span>
+<span class="diff-add">+    const workspaceTab = this.#workspaceTabs.get(event.target);</span>
+<span class="diff-add">+    if (workspaceTab &amp;&amp; event.detail.changed.includes("label")) {</span>
+<span class="diff-add">+      workspaceTab.title.textContent = event.target.label;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  on_fullscreenchange() {</span>
+<span class="diff-add">+    this.#updateWorkspace();</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #updateWorkspace(selectedTab = this.selectedTab) {</span>
+<span class="diff-add">+    if (!this.#workspaceEnabled) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const selected = this.#workspaceTabs.get(selectedTab);</span>
+<span class="diff-add">+    const show =</span>
+<span class="diff-add">+      !!selected &amp;&amp; !selectedTab.hidden &amp;&amp; !this.document.fullscreenElement;</span>
+<span class="diff-add">+    this.tabpanels.toggleAttribute("workspace", show);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    if (show &amp;&amp; this.#workspaceFrontTab != selectedTab) {</span>
+<span class="diff-add">+      this.#workspaceFrontTab = selectedTab;</span>
+<span class="diff-add">+      selected.panel.style.setProperty("--workspace-z", ++this.#workspaceTopZ);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    const active = show &amp;&amp; !this.document.hidden;</span>
+<span class="diff-add">+    for (const [tab, entry] of this.#workspaceTabs) {</span>
+<span class="diff-add">+      if (entry.browser) {</span>
+<span class="diff-add">+        this.#setWorkspaceTabActivity(</span>
+<span class="diff-add">+          tab,</span>
+<span class="diff-add">+          entry,</span>
+<span class="diff-add">+          active &amp;&amp; !tab.hidden &amp;&amp; !tab.closing</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #setWorkspaceTabActivity(tab, entry, active) {</span>
+<span class="diff-add">+    const { browser, panel } = entry;</span>
+<span class="diff-add">+    const wasActive = entry.active;</span>
+<span class="diff-add">+    entry.active = active;</span>
+<span class="diff-add">+    if (active) {</span>
+<span class="diff-add">+      if (!browser.docShellIsActive) {</span>
+<span class="diff-add">+        browser.preserveLayers(false);</span>
+<span class="diff-add">+        if (this._switcher) {</span>
+<span class="diff-add">+          this._switcher.activateWorkspaceTab(tab);</span>
+<span class="diff-add">+        } else {</span>
+<span class="diff-add">+          browser.docShellIsActive = true;</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    } else if (</span>
+<span class="diff-add">+      wasActive &amp;&amp;</span>
+<span class="diff-add">+      browser.isConnected &amp;&amp;</span>
+<span class="diff-add">+      !browser.mDestroyed &amp;&amp;</span>
+<span class="diff-add">+      tab != this.selectedTab &amp;&amp;</span>
+<span class="diff-add">+      (this.document.hidden || !panel.classList.contains("deck-selected"))</span>
+<span class="diff-add">+    ) {</span>
+<span class="diff-add">+      const cacheIndex = this._tabLayerCache.indexOf(tab);</span>
+<span class="diff-add">+      if (cacheIndex != -1) {</span>
+<span class="diff-add">+        this._tabLayerCache.splice(cacheIndex, 1);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      if (this._switcher) {</span>
+<span class="diff-add">+        this._switcher.deactivateWorkspaceTab(tab);</span>
+<span class="diff-add">+      } else {</span>
+<span class="diff-add">+        browser.docShellIsActive = this.shouldActivateDocShell(browser);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  #createWorkspaceTitleBar(tab) {</span>
+<span class="diff-add">+    const html = "http://www.w3.org/1999/xhtml";</span>
+<span class="diff-add">+    const titleBar = this.document.createElementNS(html, "div");</span>
+<span class="diff-add">+    const title = this.document.createElementNS(html, "button");</span>
+<span class="diff-add">+    const close = this.document.createElementNS(html, "button");</span>
+<span class="diff-add">+    titleBar.className = "workspace-titlebar";</span>
+<span class="diff-add">+    title.className = "workspace-title";</span>
+<span class="diff-add">+    title.textContent = tab.label;</span>
+<span class="diff-add">+    close.className = "workspace-close";</span>
+<span class="diff-add">+    this.document.l10n.setAttributes(close, "tabbrowser-workspace-close-tab");</span>
+<span class="diff-add">+    close.addEventListener("click", () =&gt; this.removeTab(tab));</span>
+<span class="diff-add">+    titleBar.append(title, close);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const activate = () =&gt; {</span>
+<span class="diff-add">+      if (tab != this.selectedTab &amp;&amp; !tab.closing) {</span>
+<span class="diff-add">+        this.selectedTab = tab;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+    const focusBrowser = () =&gt; {</span>
+<span class="diff-add">+      activate();</span>
+<span class="diff-add">+      const browser = tab.linkedBrowser;</span>
+<span class="diff-add">+      if (</span>
+<span class="diff-add">+        tab == this.selectedTab &amp;&amp;</span>
+<span class="diff-add">+        !browser.hasAttribute("tabDialogShowing")</span>
+<span class="diff-add">+      ) {</span>
+<span class="diff-add">+        Services.focus.setFocus(browser, Services.focus.FLAG_NOSCROLL);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const entry = {</span>
+<span class="diff-add">+      titleBar,</span>
+<span class="diff-add">+      title,</span>
+<span class="diff-add">+      activate: () =&gt; {</span>
+<span class="diff-add">+        if (entry.active) {</span>
+<span class="diff-add">+          activate();</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      },</span>
+<span class="diff-add">+      slot: this.#workspaceNextSlot++,</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+    title.addEventListener("click", focusBrowser);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    let drag;</span>
+<span class="diff-add">+    title.addEventListener("pointerdown", event =&gt; {</span>
+<span class="diff-add">+      if (event.button != 0 || drag) {</span>
+<span class="diff-add">+        return;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      const { panel } = entry;</span>
+<span class="diff-add">+      const bounds = this.tabpanels.getBoundingClientRect();</span>
+<span class="diff-add">+      const rect = panel.getBoundingClientRect();</span>
+<span class="diff-add">+      drag = {</span>
+<span class="diff-add">+        id: event.pointerId,</span>
+<span class="diff-add">+        offsetX: event.clientX - rect.left + bounds.left,</span>
+<span class="diff-add">+        offsetY: event.clientY - rect.top + bounds.top,</span>
+<span class="diff-add">+        bounds,</span>
+<span class="diff-add">+        maxX: bounds.width - rect.width,</span>
+<span class="diff-add">+        maxY: bounds.height - rect.height,</span>
+<span class="diff-add">+        rtl:</span>
+<span class="diff-add">+          this.documentGlobal.getComputedStyle(this.tabpanels).direction ==</span>
+<span class="diff-add">+          "rtl",</span>
+<span class="diff-add">+      };</span>
+<span class="diff-add">+      title.setPointerCapture(drag.id);</span>
+<span class="diff-add">+      event.preventDefault();</span>
+<span class="diff-add">+      if (entry.browser) {</span>
+<span class="diff-add">+        focusBrowser();</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    title.addEventListener("pointermove", event =&gt; {</span>
+<span class="diff-add">+      if (event.pointerId != drag?.id) {</span>
+<span class="diff-add">+        return;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      const x = Math.max(0, Math.min(event.clientX - drag.offsetX, drag.maxX));</span>
+<span class="diff-add">+      const y = Math.max(0, Math.min(event.clientY - drag.offsetY, drag.maxY));</span>
+<span class="diff-add">+      const inlineStart = drag.rtl ? drag.maxX - x : x;</span>
+<span class="diff-add">+      const { panel } = entry;</span>
+<span class="diff-add">+      panel.style.setProperty(</span>
+<span class="diff-add">+        "--workspace-x",</span>
+<span class="diff-add">+        `${(100 * inlineStart) / drag.bounds.width}%`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      panel.style.setProperty(</span>
+<span class="diff-add">+        "--workspace-y",</span>
+<span class="diff-add">+        `${(100 * y) / drag.bounds.height}%`</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    const endDrag = event =&gt; {</span>
+<span class="diff-add">+      if (event.pointerId == drag?.id) {</span>
+<span class="diff-add">+        if (title.hasPointerCapture(drag.id)) {</span>
+<span class="diff-add">+          title.releasePointerCapture(drag.id);</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+        drag = null;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+    title.addEventListener("pointerup", endDrag);</span>
+<span class="diff-add">+    title.addEventListener("pointercancel", endDrag);</span>
+<span class="diff-add">+    title.addEventListener("lostpointercapture", endDrag);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    return entry;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   on_TabGroupCollapse(aEvent) {
+     aEvent.target.tabs.forEach(tab =&gt; {
+       this.removeFromMultiSelectedTabs(tab);
+@@ -10103,6 +10410,9 @@ export class Tabbrowser {
+   }
+ 
+   on_TabSplitViewActivate(aEvent) {
+<span class="diff-add">+    if (this.#workspaceEnabled) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+     this.#activeSplitView = aEvent.detail.splitview;
+     this.#moveSplitViewNotificationBoxes(aEvent.detail.tabs);
+   }
+@@ -10431,6 +10741,13 @@ export class Tabbrowser {
+       });
+     }
+     this.document.removeEventListener("visibilitychange", this);
+<span class="diff-add">+    if (this.#workspaceEnabled) {</span>
+<span class="diff-add">+      this.tabContainer.removeEventListener("TabOpen", this);</span>
+<span class="diff-add">+      this.tabContainer.removeEventListener("TabHide", this);</span>
+<span class="diff-add">+      this.tabContainer.removeEventListener("TabShow", this);</span>
+<span class="diff-add">+      this.tabContainer.removeEventListener("TabAttrModified", this);</span>
+<span class="diff-add">+      this.document.removeEventListener("fullscreenchange", this);</span>
+<span class="diff-add">+    }</span>
+     this.documentGlobal.removeEventListener("framefocusrequested", this);
+     this.documentGlobal.removeEventListener("activate", this);
+     this.documentGlobal.removeEventListener("deactivate", this);
+@@ -10666,7 +10983,9 @@ export class Tabbrowser {
+     }
+ 
+     this.tabContainer.addEventListener("TabBrowserInserted", event =&gt; {
+<span class="diff-remove">-      event.target.registerAudibleChangeHandler();</span>
+<span class="diff-add">+      const tab = event.target;</span>
+<span class="diff-add">+      this.#syncWorkspacePanel(tab);</span>
+<span class="diff-add">+      tab.registerAudibleChangeHandler();</span>
+     });
+ 
+     // When a tab switches between remote and non-remote (e.g. about:blank →
+@@ -10675,14 +10994,28 @@ export class Tabbrowser {
+     // so the onaudiblechange handler always points to the current controller.
+     this.tabContainer.addEventListener("TabRemotenessChange", event =&gt; {
+       event.target.registerAudibleChangeHandler();
+<span class="diff-add">+      if (this.#workspaceTabs.has(event.target)) {</span>
+<span class="diff-add">+        this.documentGlobal.queueMicrotask(() =&gt; this.#updateWorkspace());</span>
+<span class="diff-add">+      }</span>
+     });
+ 
+     this.tabContainer.addEventListener("TabClose", event =&gt; {
+<span class="diff-remove">-      event.target.unregisterAudibleChangeHandler();</span>
+<span class="diff-add">+      const tab = event.target;</span>
+<span class="diff-add">+      const entry = this.#workspaceTabs.get(tab);</span>
+<span class="diff-add">+      if (entry) {</span>
+<span class="diff-add">+        this.#workspaceTabs.delete(tab);</span>
+<span class="diff-add">+        if (this.#workspaceFrontTab == tab) {</span>
+<span class="diff-add">+          this.#workspaceFrontTab = null;</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+        this.#detachWorkspacePanel(entry);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      tab.unregisterAudibleChangeHandler();</span>
+     });
+ 
+     this.tabContainer.addEventListener("TabBrowserDiscarded", event =&gt; {
+<span class="diff-remove">-      event.target.unregisterAudibleChangeHandler();</span>
+<span class="diff-add">+      const tab = event.target;</span>
+<span class="diff-add">+      this.#syncWorkspacePanel(tab);</span>
+<span class="diff-add">+      tab.unregisterAudibleChangeHandler();</span>
+     });
+ 
+     // Closing a window tears its tabs down without firing TabClose, so the
+@@ -11511,7 +11844,9 @@ class TabProgressListener {
+         let tabCacheIndex = this.#tabbrowser._tabLayerCache.indexOf(this._tab);
+         if (tabCacheIndex != -1) {
+           this.#tabbrowser._tabLayerCache.splice(tabCacheIndex, 1);
+<span class="diff-remove">-          this.#tabbrowser._getSwitcher().cleanUpTabAfterEviction(this._tab);</span>
+<span class="diff-add">+          if (!this.#tabbrowser.isBrowserInVisibleWorkspace(this._browser)) {</span>
+<span class="diff-add">+            this.#tabbrowser._getSwitcher().cleanUpTabAfterEviction(this._tab);</span>
+<span class="diff-add">+          }</span>
+         }
+       }
+     }</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/themes/shared/tabbrowser/content-area.css"><code>content-area.css</code></a></h4>
+<p>Styles the area where Firefox displays tab contents. The new rules position workspace panels at 62% of the available width and 65% of its height. They read the position and stacking values supplied by the tab browser, show the selected border, and give the title and close buttons hover and keyboard-focus styles. Separate selectors hide the vertical tab strip and legacy tab buttons in workspace windows.</p>
+<details><summary>View patch for content-area.css</summary><pre><code>@@ -375,6 +375,18 @@
+   min-width: var(--content-area-min-size);
+ }
+ 
+<span class="diff-add">+:root[workspace-window] :is(#vertical-tabs, #alltabs-button, #new-tab-button) {</span>
+<span class="diff-add">+  display: none;</span>
+<span class="diff-add">+}</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+#workspace-new-tab-button {</span>
+<span class="diff-add">+  :root:not([workspace-window]) &amp; {</span>
+<span class="diff-add">+    display: none;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  list-style-image: url("chrome://global/skin/icons/plus.svg");</span>
+<span class="diff-add">+}</span>
+<span class="diff-add">+</span>
+ #tabbrowser-tabpanels {
+   appearance: none;
+   padding: 0;
+@@ -405,6 +417,84 @@
+     color-scheme: env(-moz-content-preferred-color-scheme);
+   }
+ 
+<span class="diff-add">+  .workspace-titlebar {</span>
+<span class="diff-add">+    display: none;</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  :root:not([inDOMFullscreen]) &amp;[workspace] &gt; [workspace-panel] {</span>
+<span class="diff-add">+    -moz-subtree-hidden-only-visually: 0;</span>
+<span class="diff-add">+    position: absolute;</span>
+<span class="diff-add">+    inset-block-start: var(--workspace-y, var(--workspace-start-y));</span>
+<span class="diff-add">+    inset-inline-start: var(--workspace-x, var(--workspace-start-x));</span>
+<span class="diff-add">+    inline-size: 62%;</span>
+<span class="diff-add">+    block-size: 65%;</span>
+<span class="diff-add">+    box-sizing: border-box;</span>
+<span class="diff-add">+    display: flex;</span>
+<span class="diff-add">+    flex-direction: column;</span>
+<span class="diff-add">+    overflow: clip;</span>
+<span class="diff-add">+    border: var(--border-width) solid var(--border-color);</span>
+<span class="diff-add">+    border-radius: var(--border-radius-medium);</span>
+<span class="diff-add">+    background: var(--toolbar-background-color);</span>
+<span class="diff-add">+    color: var(--toolbar-text-color);</span>
+<span class="diff-add">+    box-shadow: var(--box-shadow-level-2);</span>
+<span class="diff-add">+    z-index: var(--workspace-z, 1);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    &amp;.deck-selected {</span>
+<span class="diff-add">+      border-color: var(--focus-outline-color);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    &gt; .workspace-titlebar {</span>
+<span class="diff-add">+      display: flex;</span>
+<span class="diff-add">+      flex: none;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    .workspace-title,</span>
+<span class="diff-add">+    .workspace-close {</span>
+<span class="diff-add">+      display: block;</span>
+<span class="diff-add">+      appearance: none;</span>
+<span class="diff-add">+      border: 0;</span>
+<span class="diff-add">+      padding: var(--space-xsmall) var(--space-small);</span>
+<span class="diff-add">+      background: transparent;</span>
+<span class="diff-add">+      color: inherit;</span>
+<span class="diff-add">+      font: inherit;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;:hover {</span>
+<span class="diff-add">+        background-color: var(--button-background-color-hover);</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;:focus-visible {</span>
+<span class="diff-add">+        outline-offset: calc(-1 * var(--focus-outline-width));</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    .workspace-title {</span>
+<span class="diff-add">+      flex: 1;</span>
+<span class="diff-add">+      min-inline-size: 0;</span>
+<span class="diff-add">+      text-align: start;</span>
+<span class="diff-add">+      overflow: hidden;</span>
+<span class="diff-add">+      text-overflow: ellipsis;</span>
+<span class="diff-add">+      white-space: nowrap;</span>
+<span class="diff-add">+      cursor: grab;</span>
+<span class="diff-add">+      touch-action: none;</span>
+<span class="diff-add">+      user-select: none;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      &amp;:active {</span>
+<span class="diff-add">+        cursor: grabbing;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    .workspace-close {</span>
+<span class="diff-add">+      &amp;::before {</span>
+<span class="diff-add">+        content: "";</span>
+<span class="diff-add">+        display: block;</span>
+<span class="diff-add">+        inline-size: var(--icon-size);</span>
+<span class="diff-add">+        block-size: var(--icon-size);</span>
+<span class="diff-add">+        background-color: currentColor;</span>
+<span class="diff-add">+        mask: url("chrome://global/skin/icons/close.svg") center / contain no-repeat;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   .split-view-panel {
+     --panel-min-width: 140px;
+     min-width: var(--panel-min-width);</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/AsyncTabSwitcher.sys.mjs"><code>AsyncTabSwitcher.sys.mjs</code></a></h4>
+<p>Manages page activity and rendering layers as Firefox switches tabs. A workspace can show two pages at once, so selecting one no longer makes the other eligible for ordinary background cleanup. The switcher checks <code>isBrowserInVisibleWorkspace</code> before deactivating a page or clearing its layers on cache eviction. Its new activation and deactivation methods let the tab browser release those resources when the workspace is hidden.</p>
+<details><summary>View patch for AsyncTabSwitcher.sys.mjs</summary><pre><code>@@ -703,7 +703,10 @@ export class AsyncTabSwitcher {
+ 
+   deactivateCachedBackgroundTabs() {
+     for (let tab of this.tabLayerCache) {
+<span class="diff-remove">-      if (tab !== this.requestedTab) {</span>
+<span class="diff-add">+      if (</span>
+<span class="diff-add">+        tab !== this.requestedTab &amp;&amp;</span>
+<span class="diff-add">+        !this.tabbrowser.isBrowserInVisibleWorkspace(tab.linkedBrowser)</span>
+<span class="diff-add">+      ) {</span>
+         let browser = tab.linkedBrowser;
+         browser.preserveLayers(true);
+         browser.docShellIsActive = false;
+@@ -943,6 +946,7 @@ export class AsyncTabSwitcher {
+     return !(
+       this.tabbrowser._printPreviewBrowsers.has(browser) ||
+       this.tabbrowser.splitViewBrowsers.includes(browser) ||
+<span class="diff-add">+      this.tabbrowser.isBrowserInVisibleWorkspace(browser) ||</span>
+       lazy.PictureInPicture.isOriginatingBrowser(browser)
+     );
+   }
+@@ -964,6 +968,22 @@ export class AsyncTabSwitcher {
+     }
+   }
+ 
+<span class="diff-add">+  activateWorkspaceTab(tab) {</span>
+<span class="diff-add">+    const state = this.getTabState(tab);</span>
+<span class="diff-add">+    this.unwarmTab(tab);</span>
+<span class="diff-add">+    if (state == this.STATE_LOADED || state == this.STATE_LOADING) {</span>
+<span class="diff-add">+      tab.linkedBrowser.docShellIsActive = true;</span>
+<span class="diff-add">+    } else {</span>
+<span class="diff-add">+      this.setTabState(tab, this.STATE_LOADING);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  deactivateWorkspaceTab(tab) {</span>
+<span class="diff-add">+    if (this.shouldDeactivateDocShell(tab.linkedBrowser)) {</span>
+<span class="diff-add">+      this.setTabState(tab, this.STATE_UNLOADING);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   canWarmTab(tab) {
+     if (!lazy.gTabWarmingEnabled) {
+       return false;
+@@ -1021,6 +1041,9 @@ export class AsyncTabSwitcher {
+   cleanUpTabAfterEviction(tab) {
+     this.assert(tab !== this.requestedTab);
+     let browser = tab.linkedBrowser;
+<span class="diff-add">+    if (this.tabbrowser.isBrowserInVisibleWorkspace(browser)) {</span>
+<span class="diff-add">+      return;</span>
+<span class="diff-add">+    }</span>
+     if (browser) {
+       browser.preserveLayers(false);
+     }</code></pre></details>
+</section>
+<h3>Opening, switching, and closing tabs</h3>
+<section><h4><a href="../Peak-Desktop-Environment/browser/base/content/navigator-toolbox.inc.xhtml"><code>navigator-toolbox.inc.xhtml</code></a></h4>
+<p>Defines the navigation toolbar markup. The new <code>workspace-new-tab-button</code> puts a permanent + button beside the navigation controls. It invokes <code>cmd_newNavigatorTab</code>, so a click follows the same tab-creation path as the keyboard shortcut.</p>
+<details><summary>View patch for navigator-toolbox.inc.xhtml</summary><pre><code>@@ -125,6 +125,13 @@
+     &lt;toolbartabstop/&gt;
+ 
+     &lt;hbox id="nav-bar-customization-target" flex="1"&gt;
+<span class="diff-add">+      &lt;toolbarbutton id="workspace-new-tab-button"</span>
+<span class="diff-add">+                     class="toolbarbutton-1"</span>
+<span class="diff-add">+                     data-l10n-id="tabs-toolbar-new-tab"</span>
+<span class="diff-add">+                     command="cmd_newNavigatorTab"</span>
+<span class="diff-add">+                     tooltip="dynamic-shortcut-tooltip"</span>
+<span class="diff-add">+                     removable="false"</span>
+<span class="diff-add">+                     overflows="false"/&gt;</span>
+       &lt;toolbarbutton id="back-button" class="toolbarbutton-1 chromeclass-toolbar-additional"
+                      data-l10n-id="toolbar-button-back-3"
+                      removable="false" overflows="false"</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/base/content/browser.js"><code>browser.js</code></a></h4>
+<p>Supplies browser-window behavior, including shortcut tooltips. Two new entries in <code>DynamicShortcutTooltip</code> map the workspace button to the existing New Tab tooltip and shortcut, so the button displays the platform’s actual key binding.</p>
+<details><summary>View patch for browser.js</summary><pre><code>@@ -3525,6 +3525,7 @@ const DynamicShortcutTooltip = {
+     "appMenu-fullscreen-button2": "fullscreenButton.tooltip",
+     "new-window-button": "newWindowButton.tooltip",
+     "new-tab-button": "newTabButton.tooltip",
+<span class="diff-add">+    "workspace-new-tab-button": "newTabButton.tooltip",</span>
+     "tabs-newtab-button": "newTabButton.tooltip",
+     "reload-button": "reloadButton.tooltip",
+     "stop-button": "stopButton.tooltip",
+@@ -3546,6 +3547,7 @@ const DynamicShortcutTooltip = {
+     "appMenu-fullscreen-button2": "key_enterFullScreen",
+     "new-window-button": "key_newNavigator",
+     "new-tab-button": "key_newNavigatorTab",
+<span class="diff-add">+    "workspace-new-tab-button": "key_newNavigatorTab",</span>
+     "tabs-newtab-button": "key_newNavigatorTab",
+     "reload-button": "key_reload",
+     "stop-button": "key_stop",</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/browser-ctrlTab.mjs"><code>browser-ctrlTab.mjs</code></a></h4>
+<p>Controls the recently used tab preview panel. The new condition in <code>readPref</code> disables that preview in workspace windows, allowing Ctrl+Tab to select the next tab directly even when the preview preference is enabled.</p>
+<details><summary>View patch for browser-ctrlTab.mjs</summary><pre><code>@@ -349,6 +349,7 @@ export const ctrlTab = {
+ 
+   readPref: function ctrlTab_readPref() {
+     var enable =
+<span class="diff-add">+      !gBrowser.workspaceEnabled &amp;&amp;</span>
+       Services.prefs.getBoolPref(this.prefName) &amp;&amp;
+       !Services.prefs.getBoolPref(
+         "browser.ctrlTab.disallowForScreenReaders",</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/sidebar/browser-sidebar.js"><code>browser-sidebar.js</code></a></h4>
+<p>Registers the views available through the sidebar. The new workspace check skips registration of <code>viewOpenTabsSidebar</code>, so the sidebar no longer offers a second tab selector.</p>
+<details><summary>View patch for browser-sidebar.js</summary><pre><code>@@ -258,7 +258,10 @@ var SidebarController = {
+       }
+     );
+ 
+<span class="diff-remove">-    if (this.sidebarRevampEnabled) {</span>
+<span class="diff-add">+    if (</span>
+<span class="diff-add">+      this.sidebarRevampEnabled &amp;&amp;</span>
+<span class="diff-add">+      !document.documentElement.hasAttribute("workspace-window")</span>
+<span class="diff-add">+    ) {</span>
+       this.registerPrefSidebar(
+         "sidebar.openTabsPanel.enabled",
+         "viewOpenTabsSidebar",</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/base/content/browser-sets.js"><code>browser-sets.js</code></a></h4>
+<p>Dispatches browser commands and keyboard shortcuts. The handlers for <code>Browser:ShowAllTabs</code> and <code>viewOpenTabsSidebarKb</code> now check <code>workspaceEnabled</code>. This closes the keyboard paths that could otherwise reopen the hidden selectors.</p>
+<details><summary>View patch for browser-sets.js</summary><pre><code>@@ -234,7 +234,9 @@ document.addEventListener(
+             );
+             break;
+           case "Browser:ShowAllTabs":
+<span class="diff-remove">-            gTabsPanel.showAllTabsPanel();</span>
+<span class="diff-add">+            if (!gBrowser.workspaceEnabled) {</span>
+<span class="diff-add">+              gTabsPanel.showAllTabsPanel();</span>
+<span class="diff-add">+            }</span>
+             break;
+           case "Browser:AddTabSplitView":
+             BrowserCommands.addTabSplitView();
+@@ -391,7 +393,9 @@ document.addEventListener(
+           SidebarController.toggle("viewBookmarksSidebar");
+           break;
+         case "viewOpenTabsSidebarKb":
+<span class="diff-remove">-          SidebarController.toggle("viewOpenTabsSidebar");</span>
+<span class="diff-add">+          if (!gBrowser.workspaceEnabled) {</span>
+<span class="diff-add">+            SidebarController.toggle("viewOpenTabsSidebar");</span>
+<span class="diff-add">+          }</span>
+           break;
+         case "viewBookmarksToolbarKb":
+           BookmarkingUI.toggleBookmarksToolbar("shortcut");</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/base/content/nsContextMenu.sys.mjs"><code>nsContextMenu.sys.mjs</code></a></h4>
+<p>Chooses which actions appear when a user right-clicks page content. Link actions for opening a split view now require a window outside the workspace as well as the existing split-view preference.</p>
+<details><summary>View patch for nsContextMenu.sys.mjs</summary><pre><code>@@ -548,9 +548,9 @@ export class nsContextMenu {
+     let showContainers =
+       Services.prefs.getBoolPref("privacy.userContext.enabled") &amp;&amp;
+       lazy.ContextualIdentityService.getPublicIdentities().length;
+<span class="diff-remove">-    let showSplitViews = Services.prefs.getBoolPref(</span>
+<span class="diff-remove">-      "browser.tabs.splitView.enabled"</span>
+<span class="diff-remove">-    );</span>
+<span class="diff-add">+    let showSplitViews =</span>
+<span class="diff-add">+      !window.gBrowser?.workspaceEnabled &amp;&amp;</span>
+<span class="diff-add">+      Services.prefs.getBoolPref("browser.tabs.splitView.enabled");</span>
+ 
+     // TODO: Bug 2094287 - Support opening links in a mini window from popups and Document
+     // Picture-in-Picture windows.</code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/locales/en-US/browser/tabbrowser.ftl"><code>tabbrowser.ftl</code></a></h4>
+<p>Provides localized tab interface text. The new <code>tabbrowser-workspace-close-tab</code> message reuses Firefox’s existing close-tab text for both the title-bar button’s tooltip and its accessible name.</p>
+<details><summary>View patch for tabbrowser.ftl</summary><pre><code>@@ -33,6 +33,10 @@ tabbrowser-close-tabs-button =
+            *[other] Close { $tabCount } tabs
+         }
+ 
+<span class="diff-add">+tabbrowser-workspace-close-tab =</span>
+<span class="diff-add">+    .aria-label = { tabbrowser-manager-close-tab.tooltiptext }</span>
+<span class="diff-add">+    .title = { tabbrowser-manager-close-tab.tooltiptext }</span>
+<span class="diff-add">+</span>
+ ## Tooltips for tab audio control
+ ## Variables:
+ ##   $tabCount (Number): The number of tabs that will be affected.</code></pre></details>
+</section>
+<h3>Regression coverage</h3>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js"><code>browser_tab_workspace.js</code></a></h4>
+<p>Adds a browser-level test that interacts with real tabs. It checks title updates, dragging, focus on a clicked input, layer retention, and repainting behind an open Developer Tools panel. It also opens a third window, activates an unloaded tab, closes a tab by its title-bar button, and checks switching with Ctrl+Tab.</p>
+<details><summary>View patch for browser_tab_workspace.js</summary><pre><code>@@ -0,0 +1,372 @@
+<span class="diff-add">+/* This Source Code Form is subject to the terms of the Mozilla Public</span>
+<span class="diff-add">+ * License, v. 2.0. If a copy of the MPL was not distributed with this</span>
+<span class="diff-add">+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+"use strict";</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+add_setup(() =&gt;</span>
+<span class="diff-add">+  SpecialPowers.pushPrefEnv({</span>
+<span class="diff-add">+    set: [["test.wait300msAfterTabSwitch", true]],</span>
+<span class="diff-add">+  })</span>
+<span class="diff-add">+);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+async function assertContentActiveElement(browser, selector, message) {</span>
+<span class="diff-add">+  await SpecialPowers.spawn(browser, [selector, message], async (sel, msg) =&gt; {</span>
+<span class="diff-add">+    await ContentTaskUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt;</span>
+<span class="diff-add">+        content.document.activeElement === content.document.querySelector(sel),</span>
+<span class="diff-add">+      msg</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  });</span>
+<span class="diff-add">+}</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+add_task(async function test_WorkspacePanelActivationAndDrag() {</span>
+<span class="diff-add">+  await SpecialPowers.pushPrefEnv({</span>
+<span class="diff-add">+    set: [</span>
+<span class="diff-add">+      ["browser.startup.page", 0],</span>
+<span class="diff-add">+      ["browser.engagement.ctrlTab.has-used", true],</span>
+<span class="diff-add">+      ["browser.ctrlTab.sortByRecentlyUsed", true],</span>
+<span class="diff-add">+      ["browser.tabs.remote.tabCacheSize", 2],</span>
+<span class="diff-add">+      ["sidebar.openTabsPanel.enabled", true],</span>
+<span class="diff-add">+      ["devtools.everOpened", false],</span>
+<span class="diff-add">+      ["devtools.toolbox.selectedTool", "webconsole"],</span>
+<span class="diff-add">+    ],</span>
+<span class="diff-add">+  });</span>
+<span class="diff-add">+  const win = await BrowserTestUtils.openNewBrowserWindow();</span>
+<span class="diff-add">+  const tabbrowser = win.gBrowser;</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    const first = tabbrowser.selectedTab;</span>
+<span class="diff-add">+    const firstURL =</span>
+<span class="diff-add">+      "data:text/html,&lt;!doctype html&gt;&lt;title&gt;First page&lt;/title&gt;&lt;input&gt;";</span>
+<span class="diff-add">+    const firstLoaded = BrowserTestUtils.browserLoaded(</span>
+<span class="diff-add">+      first.linkedBrowser,</span>
+<span class="diff-add">+      false,</span>
+<span class="diff-add">+      firstURL</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    BrowserTestUtils.startLoadingURIString(first.linkedBrowser, firstURL);</span>
+<span class="diff-add">+    await firstLoaded;</span>
+<span class="diff-add">+    const second = await BrowserTestUtils.openNewForegroundTab(</span>
+<span class="diff-add">+      tabbrowser,</span>
+<span class="diff-add">+      "data:text/html,&lt;!doctype html&gt;&lt;title&gt;Second page&lt;/title&gt;&lt;input&gt;"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const browsers = [first.linkedBrowser, second.linkedBrowser];</span>
+<span class="diff-add">+    const panels = browsers.map(browser =&gt; tabbrowser.getPanel(browser));</span>
+<span class="diff-add">+    const deck = tabbrowser.tabpanels;</span>
+<span class="diff-add">+    const assertLive = async () =&gt; {</span>
+<span class="diff-add">+      await TestUtils.waitForCondition(</span>
+<span class="diff-add">+        () =&gt;</span>
+<span class="diff-add">+          browsers.every(</span>
+<span class="diff-add">+            browser =&gt;</span>
+<span class="diff-add">+              browser.docShellIsActive &amp;&amp;</span>
+<span class="diff-add">+              browser.renderLayers &amp;&amp;</span>
+<span class="diff-add">+              browser.hasLayers</span>
+<span class="diff-add">+          ),</span>
+<span class="diff-add">+        "Both workspace browsers are active and have layers"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      const workspacePanels = deck.querySelectorAll(</span>
+<span class="diff-add">+        ":scope &gt; [workspace-panel]"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      Assert.equal(workspacePanels.length, 2, "Two panels are admitted");</span>
+<span class="diff-add">+      for (const [i, tab] of [first, second].entries()) {</span>
+<span class="diff-add">+        Assert.equal(</span>
+<span class="diff-add">+          tab.linkedBrowser,</span>
+<span class="diff-add">+          browsers[i],</span>
+<span class="diff-add">+          "The tab keeps its browser"</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+        Assert.equal(</span>
+<span class="diff-add">+          workspacePanels[i],</span>
+<span class="diff-add">+          panels[i],</span>
+<span class="diff-add">+          "The panel keeps its deck position"</span>
+<span class="diff-add">+        );</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+      const selectedPanels = deck.querySelectorAll(":scope &gt; .deck-selected");</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        selectedPanels.length,</span>
+<span class="diff-add">+        1,</span>
+<span class="diff-add">+        "Exactly one panel is deck-selected"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        selectedPanels[0],</span>
+<span class="diff-add">+        tabbrowser.getPanel(tabbrowser.selectedBrowser),</span>
+<span class="diff-add">+        "The selected browser's panel is deck-selected"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await assertLive();</span>
+<span class="diff-add">+    win.minimize();</span>
+<span class="diff-add">+    try {</span>
+<span class="diff-add">+      await TestUtils.waitForCondition(</span>
+<span class="diff-add">+        () =&gt;</span>
+<span class="diff-add">+          win.document.hidden &amp;&amp;</span>
+<span class="diff-add">+          browsers.every(browser =&gt; !browser.docShellIsActive),</span>
+<span class="diff-add">+        "Minimizing hides the window and releases the workspace browsers"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    } finally {</span>
+<span class="diff-add">+      win.restore();</span>
+<span class="diff-add">+      win.focus();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; !win.document.hidden,</span>
+<span class="diff-add">+      "Restoring makes the workspace visible again"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await assertLive();</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const titleBar = panels[0].querySelector(".workspace-title");</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      titleBar.textContent,</span>
+<span class="diff-add">+      first.label,</span>
+<span class="diff-add">+      "The title mirrors the tab label"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await SpecialPowers.spawn(browsers[0], [], () =&gt; {</span>
+<span class="diff-add">+      content.document.title = "Renamed page";</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; titleBar.textContent == "Renamed page",</span>
+<span class="diff-add">+      "The title bar follows page title changes"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const [inputX, inputY] = await SpecialPowers.spawn(browsers[0], [], () =&gt; {</span>
+<span class="diff-add">+      const { left, top, width, height } = content.document</span>
+<span class="diff-add">+        .querySelector("input")</span>
+<span class="diff-add">+        .getBoundingClientRect();</span>
+<span class="diff-add">+      return [left + width / 2, top + height / 2];</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    const browserRect = browsers[0].getBoundingClientRect();</span>
+<span class="diff-add">+    const clickX = browserRect.left + inputX;</span>
+<span class="diff-add">+    const clickY = browserRect.top + inputY;</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      win.document.elementFromPoint(clickX, clickY),</span>
+<span class="diff-add">+      browsers[0],</span>
+<span class="diff-add">+      "The rear input is under an exposed part of the panel"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    EventUtils.synthesizeMouseAtPoint(clickX, clickY, {}, win);</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; tabbrowser.selectedTab == first,</span>
+<span class="diff-add">+      "Clicking the rear page selects its tab"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await assertContentActiveElement(</span>
+<span class="diff-add">+      browsers[0],</span>
+<span class="diff-add">+      "input",</span>
+<span class="diff-add">+      "The clicked input retains focus"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      Number(win.getComputedStyle(panels[0]).zIndex),</span>
+<span class="diff-add">+      Number(win.getComputedStyle(panels[1]).zIndex),</span>
+<span class="diff-add">+      "The clicked panel rises above the other panel"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, second);</span>
+<span class="diff-add">+    const titleRect = titleBar.getBoundingClientRect();</span>
+<span class="diff-add">+    const x = titleRect.left + 20;</span>
+<span class="diff-add">+    const y = titleRect.top + titleRect.height / 2;</span>
+<span class="diff-add">+    const pointerId = win.windowUtils.DEFAULT_MOUSE_POINTER_ID;</span>
+<span class="diff-add">+    EventUtils.synthesizeMouseAtPoint(x, y, { type: "mousedown" }, win);</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      tabbrowser.selectedTab,</span>
+<span class="diff-add">+      first,</span>
+<span class="diff-add">+      "Dragging the title selects its tab"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      titleBar.hasPointerCapture(pointerId),</span>
+<span class="diff-add">+      "The title bar captures the pointer"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    EventUtils.synthesizeMouseAtPoint(</span>
+<span class="diff-add">+      x + 24,</span>
+<span class="diff-add">+      y + 40,</span>
+<span class="diff-add">+      { type: "mousemove" },</span>
+<span class="diff-add">+      win</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    EventUtils.synthesizeMouseAtPoint(x + 24, y + 40, { type: "mouseup" }, win);</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; win.document.activeElement == browsers[0],</span>
+<span class="diff-add">+      "The page receives focus after title-bar activation"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      !titleBar.hasPointerCapture(pointerId),</span>
+<span class="diff-add">+      "Pointer-up releases capture"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      titleBar.getBoundingClientRect().left,</span>
+<span class="diff-add">+      titleRect.left,</span>
+<span class="diff-add">+      "The panel moves right"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      titleBar.getBoundingClientRect().top,</span>
+<span class="diff-add">+      titleRect.top,</span>
+<span class="diff-add">+      "The panel moves down"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    let clearedLayers = 0;</span>
+<span class="diff-add">+    const onLayersCleared = event =&gt; {</span>
+<span class="diff-add">+      if (browsers.includes(event.originalTarget)) {</span>
+<span class="diff-add">+        clearedLayers++;</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    };</span>
+<span class="diff-add">+    win.addEventListener("MozLayerTreeCleared", onLayersCleared);</span>
+<span class="diff-add">+    for (const tab of [second, first, second, first]) {</span>
+<span class="diff-add">+      await BrowserTestUtils.switchTab(tabbrowser, tab);</span>
+<span class="diff-add">+      await assertLive();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    win.removeEventListener("MozLayerTreeCleared", onLayersCleared);</span>
+<span class="diff-add">+    Assert.equal(clearedLayers, 0, "Switching leaves both layer trees intact");</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      tabbrowser._tabLayerCache.includes(second),</span>
+<span class="diff-add">+      "The rear tab is cached"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await BrowserTestUtils.reloadTab(second);</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      !tabbrowser._tabLayerCache.includes(second),</span>
+<span class="diff-add">+      "Reloading the rear tab evicts its cache entry"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await assertLive();</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    for (const fullscreen of [true, false]) {</span>
+<span class="diff-add">+      const changed = BrowserTestUtils.waitForEvent(win, "fullscreen");</span>
+<span class="diff-add">+      EventUtils.synthesizeKey("KEY_F11", {}, win);</span>
+<span class="diff-add">+      await changed;</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        win.fullScreen,</span>
+<span class="diff-add">+        fullscreen,</span>
+<span class="diff-add">+        "F11 toggles browser fullscreen"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      await assertLive();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      win.document.getElementById("TabsToolbar").collapsed,</span>
+<span class="diff-add">+      "The regular horizontal tab selector is hidden"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const opened = BrowserTestUtils.waitForEvent(</span>
+<span class="diff-add">+      tabbrowser.tabContainer,</span>
+<span class="diff-add">+      "TabOpen"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    win.document.getElementById("workspace-new-tab-button").doCommand();</span>
+<span class="diff-add">+    const { target: third } = await opened;</span>
+<span class="diff-add">+    const thirdPanel = tabbrowser.getPanel(third.linkedBrowser);</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      thirdPanel.hasAttribute("workspace-panel"),</span>
+<span class="diff-add">+      "A new tab immediately gets a window"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const thirdURL =</span>
+<span class="diff-add">+      "data:text/html,&lt;!doctype html&gt;&lt;title&gt;Third page&lt;/title&gt;Third page";</span>
+<span class="diff-add">+    const thirdLoaded = BrowserTestUtils.browserLoaded(</span>
+<span class="diff-add">+      third.linkedBrowser,</span>
+<span class="diff-add">+      false,</span>
+<span class="diff-add">+      thirdURL</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    BrowserTestUtils.startLoadingURIString(third.linkedBrowser, thirdURL);</span>
+<span class="diff-add">+    await thirdLoaded;</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; third.selected &amp;&amp; third.linkedBrowser.hasLayers,</span>
+<span class="diff-add">+      "The new tab's page is visible"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      browsers.every(browser =&gt; browser.docShellIsActive),</span>
+<span class="diff-add">+      "The two other pages stay active"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      !win.SidebarController.sidebars.has("viewOpenTabsSidebar"),</span>
+<span class="diff-add">+      "The open-tabs sidebar is unavailable in the workspace"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, () =&gt; {</span>
+<span class="diff-add">+      EventUtils.synthesizeKey("KEY_Tab", { ctrlKey: true }, win);</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    Assert.notEqual(</span>
+<span class="diff-add">+      tabbrowser.selectedTab,</span>
+<span class="diff-add">+      third,</span>
+<span class="diff-add">+      "Ctrl+Tab switches panels directly"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const unloaded = tabbrowser.addTrustedTab("https://example.com/", {</span>
+<span class="diff-add">+      createLazyBrowser: true,</span>
+<span class="diff-add">+      lazyTabTitle: "Unloaded page",</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    const unloadedTitle = [...deck.querySelectorAll(".workspace-title")].find(</span>
+<span class="diff-add">+      title =&gt; title.textContent == unloaded.label</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      unloadedTitle,</span>
+<span class="diff-add">+      "An unloaded tab has a window with its saved title"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(!unloaded.linkedPanel, "The tab stays unloaded until activation");</span>
+<span class="diff-add">+    const restored = BrowserTestUtils.waitForEvent(unloaded, "SSTabRestored");</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, () =&gt; unloadedTitle.click());</span>
+<span class="diff-add">+    await restored;</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      unloaded.linkedPanel,</span>
+<span class="diff-add">+      "Activating the title restores the browser"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      tabbrowser</span>
+<span class="diff-add">+        .getPanel(unloaded.linkedBrowser)</span>
+<span class="diff-add">+        .querySelector(".workspace-title"),</span>
+<span class="diff-add">+      unloadedTitle,</span>
+<span class="diff-add">+      "Restoring the browser retains the window title bar"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, third);</span>
+<span class="diff-add">+    const closed = BrowserTestUtils.waitForTabClosing(third);</span>
+<span class="diff-add">+    const closeButton = thirdPanel.querySelector(".workspace-close");</span>
+<span class="diff-add">+    await win.document.l10n.translateElements([closeButton]);</span>
+<span class="diff-add">+    Assert.ok(closeButton.ariaLabel, "The close button has a localized label");</span>
+<span class="diff-add">+    closeButton.click();</span>
+<span class="diff-add">+    await closed;</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      !thirdPanel.hasAttribute("workspace-panel"),</span>
+<span class="diff-add">+      "Closing the window removes it from the workspace"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    if (tabbrowser.selectedTab != first) {</span>
+<span class="diff-add">+      await BrowserTestUtils.switchTab(tabbrowser, first);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    const { require } = ChromeUtils.importESModule(</span>
+<span class="diff-add">+      "resource://devtools/shared/loader/Loader.sys.mjs"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    const { gDevTools } = require("devtools/client/framework/devtools");</span>
+<span class="diff-add">+    const toolbox = await gDevTools.showToolboxForTab(first, {</span>
+<span class="diff-add">+      toolId: "webconsole",</span>
+<span class="diff-add">+      hostType: "bottom",</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    try {</span>
+<span class="diff-add">+      await SpecialPowers.spawn(browsers[1], [], async () =&gt; {</span>
+<span class="diff-add">+        const page = content.document.documentElement;</span>
+<span class="diff-add">+        for (const color of ["red", "blue", "green"]) {</span>
+<span class="diff-add">+          await new Promise(resolve =&gt; {</span>
+<span class="diff-add">+            content.requestAnimationFrame(() =&gt; {</span>
+<span class="diff-add">+              content.addEventListener("MozAfterPaint", resolve, {</span>
+<span class="diff-add">+                once: true,</span>
+<span class="diff-add">+              });</span>
+<span class="diff-add">+              page.style.backgroundColor = color;</span>
+<span class="diff-add">+            });</span>
+<span class="diff-add">+          });</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      });</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        tabbrowser.selectedTab,</span>
+<span class="diff-add">+        first,</span>
+<span class="diff-add">+        "The rear page repaints while the Toolbox is open"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    } finally {</span>
+<span class="diff-add">+      await toolbox.destroy();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    await SpecialPowers.pushPrefEnv({ set: [["sidebar.verticalTabs", true]] });</span>
+<span class="diff-add">+    try {</span>
+<span class="diff-add">+      await TestUtils.waitForCondition(</span>
+<span class="diff-add">+        () =&gt; tabbrowser.tabContainer.verticalMode</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        win.document.getElementById("vertical-tabs").getBoundingClientRect()</span>
+<span class="diff-add">+          .width,</span>
+<span class="diff-add">+        0,</span>
+<span class="diff-add">+        "The vertical tab selector stays hidden in vertical mode"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      Assert.ok(deck.hasAttribute("workspace"), "The workspace stays visible");</span>
+<span class="diff-add">+    } finally {</span>
+<span class="diff-add">+      await SpecialPowers.popPrefEnv();</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    await BrowserTestUtils.closeWindow(win);</span>
+<span class="diff-add">+    await SpecialPowers.popPrefEnv();</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+});</span></code></pre></details>
+</section>
+<section><h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser.toml"><code>browser.toml</code></a></h4>
+<p>Lists the browser tests in the tabs directory. Adding the workspace test here makes it discoverable by the Firefox test runner.</p>
+<details><summary>View patch for browser.toml</summary><pre><code>@@ -635,6 +635,8 @@ skip-if = [
+   "vertical_tab", # Bug 1976110, fails in the "vertical-tabs" variant
+ ]
+ 
+<span class="diff-add">+["browser_tab_workspace.js"]</span>
+<span class="diff-add">+</span>
+ ["browser_tabfocus.js"]
+ tags = "vertical-tabs"</code></pre></details>
+</section>
+<h2>Focused regression test</h2>
+<p>The workspace test covers opening and closing a third window, switching by mouse and keyboard,
+    dragging, restoring an unloaded tab, and repainting a rear page while Developer Tools is open.
+    Run it from the repository root. <a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js">Test source</a>.</p>
+<pre><code>./mach mochitest --headless browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js</code></pre>

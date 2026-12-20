@@ -1,0 +1,103 @@
+<header>
+<div class="wrap">
+<p class="status">Approved</p>
+<h1>Peak OS Debian image</h1>
+<p class="intro">A Debian 13 (Trixie) image for 64-bit PCs. From the boot menu, you can try Peak OS in a temporary live session or install the same system to disk without an internet connection.</p>
+<nav aria-label="On this page">
+<ul>
+<li><a href="#packages">What’s included</a></li>
+<li><a href="#session">How it starts</a></li>
+<li><a href="#build">Build steps</a></li>
+<li><a href="#verification">Testing the image</a></li>
+<li><a href="#qemu">Run in QEMU</a></li>
+</ul>
+</nav>
+</div>
+</header>
+<section id="packages">
+<h2>What goes into the image</h2>
+<ul>
+<li><strong>Debian 13 amd64</strong> provides the standard Live package set and installer. The hybrid ISO supports legacy BIOS and UEFI, with Secure Boot available when Debian’s signed bootloader packages are present.</li>
+<li><strong>Peak Desktop Environment</strong> provides the workspace, dock and window controls. Cage runs the desktop on Wayland, and <code>greetd</code> handles login.</li>
+<li><strong>Peak OS</strong> provides Settings and offline Help. Its local service, <code>peakd</code>, comes with the Node.js runtime it needs.</li>
+<li><strong>NetworkManager</strong> controls the actual Wi-Fi adapter and stores saved network profiles. The image includes Wi-Fi firmware for supported adapters.</li>
+</ul>
+</section>
+<section id="session">
+<h2>How Peak OS starts</h2>
+<p><strong>Booting from the installed disk.</strong> Debian starts NetworkManager and the <code>greetd</code> login prompt. Sign in with the account you created in Debian Installer. The login session starts the Peak OS service, <code>peakd</code>, and starts Cage.</p>
+<p><strong>Booting from the ISO.</strong> When you choose the live session, <code>greetd</code> signs in to a temporary account automatically and starts the same session.</p>
+<p>In both cases, Cage launches Peak Desktop Environment with <code>--kiosk</code>, following the existing QEMU setup. The kiosk session keeps the Peak dock and workspace controls available. <code>peakd</code> serves Settings and Help locally, so both open without an internet connection.</p>
+<p>Open Settings from the dock to scan for Wi-Fi, join an open or WPA2/WPA3 Personal network, and manage saved networks. Wi-Fi actions use the signed-in user’s permissions. Networks saved during a live session last until reboot. Networks saved on the installed system persist.</p>
+<p class="muted"><a href="../setup-browser-os-dev.sh">QEMU setup script</a> · <a href="https://manpages.debian.org/trixie/cage/cage.1.en.html">Cage documentation</a></p>
+</section>
+<section id="build">
+<h2>Build the ISO</h2>
+<p>With the four Peak <code>.deb</code> files in <code>artifacts/peak-os-debian/</code>, run <code>./build-image.sh</code> from the workspace root on Linux Mint. The script needs access to a local Docker daemon running as root. If your account lacks access, run <code>sudo ./build-image.sh</code>. <a href="../build-image.sh">ISO build script</a></p>
+<p>Docker runs the Debian build in a temporary privileged container so <code>live-build</code> can mount filesystems. Docker removes the container and its temporary volume when the build ends. The Debian image can stay in Docker’s cache. The ISO and checksum go to <code>artifacts/peak-os-debian/iso-build/</code>. <a href="https://docs.docker.com/reference/cli/docker/container/run/">Docker run reference</a></p>
+<p>On a Debian 13 amd64 builder with <code>live-build</code> installed, run <code>sudo ./build-image.sh</code> to build directly.</p>
+<h3>Rebuild the Peak packages from source</h3>
+<ol>
+<li>Build Peak Desktop Environment with <code>./mach build</code>.</li>
+<li>Create the Peak Desktop Environment archive with <code>./mach package</code>.</li>
+<li>Install Peak OS build dependencies with <code>npm ci</code>.</li>
+<li>Compile Peak OS with <code>npm run build</code>.</li>
+<li>Build the Peak <code>.deb</code> packages in <code>artifacts/peak-os-debian/</code> with the <a href="../peak-os/packaging/debian/build-packages.sh">package recipe</a>.</li>
+</ol>
+<p>The ISO keeps Debian’s standard Live packages, recommended packages, and installer options. It adds the four Peak packages and their dependencies.</p>
+<p class="muted"><a href="https://packages.debian.org/trixie/live-task-standard">Debian Standard Live package set</a> · <a href="https://manpages.debian.org/trixie/live-build/lb_config.1.en.html">Debian live-build reference</a> · <a href="https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-package-installation.en.html">Adding local Debian packages</a></p>
+</section>
+<section id="verification">
+<h2>Test the image</h2>
+<p>Check that the ISO package manifest includes Debian’s standard Live packages and all four Peak packages. Boot the ISO in QEMU under BIOS and UEFI. Test an offline installation to a blank VM disk, then reboot from that disk and sign in. In both sessions, confirm that Peak Desktop Environment opens in kiosk mode and that Settings and Help are accessible. Join a Wi-Fi test network from Settings and verify connectivity.</p>
+<p>The deliverables are <code>peak-os-preview-trixie-amd64.iso</code>, its SHA-256 checksum, the Peak packages, the build manifest and the test results.</p>
+</section>
+<section id="qemu">
+<h2>Run the ISO in QEMU</h2>
+<h3>Try the live session</h3>
+<p>Run this from the PeakOS workspace root. The live session needs no virtual disk.</p>
+<pre><code>qemu-system-x86_64 \
+  -machine accel=kvm:tcg \
+  -m 4G -smp 4 -vga virtio \
+  -cdrom artifacts/peak-os-debian/iso-build/peak-os-preview-trixie-amd64.iso \
+  -boot d</code></pre>
+<p>Choose <strong>Live system (amd64)</strong>. Peak Desktop Environment opens automatically after Debian prepares the live session. With software emulation, this can take a couple of minutes.</p>
+<h3>Install to a virtual disk</h3>
+<ol>
+<li>Create a virtual disk.
+          <pre><code>qemu-img create -f qcow2 artifacts/peak-os-test.qcow2 32G</code></pre>
+</li>
+<li>Boot the ISO with the disk attached.
+          <pre><code>qemu-system-x86_64 \
+  -machine accel=kvm:tcg \
+  -m 4G -smp 4 -vga virtio \
+  -drive file=artifacts/peak-os-test.qcow2,format=qcow2 \
+  -cdrom artifacts/peak-os-debian/iso-build/peak-os-preview-trixie-amd64.iso \
+  -boot d</code></pre>
+</li>
+<li>Choose <strong>Start installer</strong> and follow the Debian installer.</li>
+<li>Shut down the VM after installation.</li>
+<li>Start QEMU with the virtual disk.
+          <pre><code>qemu-system-x86_64 \
+  -machine accel=kvm:tcg \
+  -m 4G -smp 4 -vga virtio \
+  -drive file=artifacts/peak-os-test.qcow2,format=qcow2</code></pre>
+</li>
+<li>Sign in with the account you created during installation.</li>
+</ol>
+<p>QEMU’s default network appears as Ethernet inside the guest. To test Wi-Fi in Peak Settings, pass a Wi-Fi adapter through to the VM.</p>
+<h3>Set the display resolution</h3>
+<p>Replace <code>-vga virtio</code> in any of the QEMU commands above with <code>-device virtio-vga,xres=1920,yres=1080</code> to set the preferred resolution to 1920 × 1080.</p>
+<pre><code>qemu-system-x86_64 \
+  -machine accel=kvm:tcg \
+  -m 4G -smp 4 \
+  -device virtio-vga,xres=1920,yres=1080 \
+  -cdrom artifacts/peak-os-debian/iso-build/peak-os-preview-trixie-amd64.iso \
+  -boot d</code></pre>
+<p>Change <code>xres</code> and <code>yres</code> to the width and height you want, then restart the VM with the updated command.</p>
+</section>
+<footer class="wrap">
+<a href="#application-architecture">Peak OS architecture</a>
+<span aria-hidden="true"> · </span>
+<a href="#overview">Peak OS documentation</a>
+</footer>

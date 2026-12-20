@@ -1,0 +1,9 @@
+{
+  "name": "peak-os-handbook",
+  "private": true,
+  "scripts": {
+    "docs:build": "python3 tools/build.py",
+    "docs:check": "python3 tools/build.py --check",
+    "docs:verify-migration": "python3 tools/migration.py --verify"
+  }
+}

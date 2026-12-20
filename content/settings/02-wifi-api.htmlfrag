@@ -1,0 +1,234 @@
+<header><h1>Wi-Fi API</h1></header>
+<p class="intro">
+          The REST API accepts JSON commands. Server-sent events advertise revisions of the current
+          snapshot.
+        </p>
+<h2>Session and endpoints</h2>
+<p>
+          Bootstrap with <code>POST /api/v1/session</code> and use the returned cookie. All Wi-Fi
+          endpoints require that cookie. Writes, including session bootstrap, require the matching
+          <code>Origin</code> and <code>X-Peak-App: settings</code>. Pass
+          <code>Content-Type: application/json</code> when sending a body. GET routes and endpoints
+          with an empty body reject extra parameters.
+        </p>
+<p>
+          Live mode requires the local terminal credential before issuing a cookie. Live sessions
+          can read state, subscribe to events, and start scans. All Settings modes also have
+          <code>wifi:check</code> for connectivity checks. Connect, cancel, and disconnect require
+          <code>wifi:connect</code> from the simulator or either opt-in live connection mode.
+          Saved-network writes require <code>wifi:profiles</code>. The simulator and saved-network
+          mode grant this scope. Connecting to a new network in saved-network mode requires both
+          scopes. Radio changes require <code>wifi:manage</code>, available in the simulator and in
+          live sessions started with <code>--radio</code>. The snapshot exposes this permission
+          through <code>canManage</code>. A successful live request returns the state read back from
+          NetworkManager.
+        </p>
+<table>
+<thead>
+<tr>
+<th scope="col">Method and path under <code>/api/v1/wifi</code></th>
+<th scope="col">Request</th>
+<th scope="col">Success</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /state</code></td>
+<td>None</td>
+<td>200 snapshot</td>
+</tr>
+<tr>
+<td><code>GET /events</code></td>
+<td>None</td>
+<td>200 event stream</td>
+</tr>
+<tr>
+<td><code>POST /scan</code></td>
+<td>Empty</td>
+<td>202 operation ID</td>
+</tr>
+<tr>
+<td><code>POST /connectivity</code></td>
+<td>
+                Current <code>networkId</code> string. Only the simulator on a captive network
+                accepts the optional flag <code>simulateSignIn: true</code>. No destination or
+                credentials are accepted.
+              </td>
+<td>202 operation ID</td>
+</tr>
+<tr>
+<td><code>PUT /radio</code></td>
+<td>Boolean <code>enabled</code></td>
+<td>200 snapshot</td>
+</tr>
+<tr>
+<td><code>POST /connect</code></td>
+<td>
+                String <code>networkId</code>, optional 1–128 character <code>password</code> and
+                boolean <code>autoConnect</code>. For live connections omit
+                <code>autoConnect</code> or pass <code>false</code>. To use a saved profile, pass
+                its <code>profileId</code> UUID and omit the password. Saved-network mode saves a
+                new profile automatically after the join succeeds.
+              </td>
+<td>202 operation ID</td>
+</tr>
+<tr>
+<td><code>DELETE /operations/:id</code></td>
+<td>Connection operation UUID</td>
+<td>200 snapshot</td>
+</tr>
+<tr>
+<td><code>POST /disconnect</code></td>
+<td>Empty</td>
+<td>200 snapshot</td>
+</tr>
+<tr>
+<td><code>POST /profiles</code></td>
+<td>
+                String <code>networkId</code> for the current connection in saved-network mode.
+                Supports retrying a failed save and returns the current snapshot if already saved.
+              </td>
+<td>200 snapshot</td>
+</tr>
+<tr>
+<td><code>PATCH /profiles/:uuid</code></td>
+<td>Profile UUID and boolean <code>autoConnect</code></td>
+<td>200 snapshot</td>
+</tr>
+<tr>
+<td><code>DELETE /profiles/:uuid</code></td>
+<td>Profile UUID</td>
+<td>
+                200 snapshot after removal. Live mode deactivates the matching active profile first
+                and checks the updated connection and profile list. Failure to verify removal
+                returns 503 <code>PROFILE_FAILED</code>. Refresh state before retrying.
+              </td>
+</tr>
+</tbody>
+</table>
+<h2>JSON examples</h2>
+<h3>Connect to Maple Guest</h3>
+<pre><code>{
+  "networkId": "net_N4kt",
+  "autoConnect": false
+}</code></pre>
+<h3>Check internet access on Corner Café</h3>
+<pre><code>{
+  "networkId": "net_H1vj"
+}</code></pre>
+<h3>Accepted operation</h3>
+<pre><code>{
+  "operationId": "e07c708c-197b-4c75-9cd8-7445bb573d75"
+}</code></pre>
+<h3>Snapshot for a disabled simulated radio</h3>
+<pre><code>{
+  "instanceId": "4bf591e3-627e-4d35-a35f-2ce25f2ee07e",
+  "revision": 8,
+  "provider": "mock",
+  "canManage": true,
+  "canManageProfiles": true,
+  "canRememberConnection": false,
+  "canConnect": true,
+  "canDisconnect": true,
+  "canScan": true,
+  "canCheckConnectivity": false,
+  "providerAvailable": true,
+  "adapter": "available",
+  "enabled": false,
+  "connection": null,
+  "networks": [],
+  "profiles": [],
+  "scan": { "status": "idle", "lastCompletedAt": null },
+  "operations": [],
+  "recentOperations": []
+}</code></pre>
+<p>
+          Networks include an opaque <code>id</code>, <code>ssid</code>, <code>security</code>, and
+          0–100 <code>signal</code>. Profiles add a stable <code>uuid</code>, reference
+          <code>networkId</code>, and expose <code>autoConnect</code>. Connections include a
+          network, profile UUID, IP and MAC addresses, and <code>connectivity</code> of
+          <code>internet</code>, <code>limited</code>, <code>captive</code>, or
+          <code>unknown</code>. Address fields can be null when unavailable. Saved-network mode
+          lists eligible private profiles and can associate the active connection with its UUID.
+          <code>canManageProfiles</code> indicates permission to manage profiles, and
+          <code>canRememberConnection</code> indicates an active connection eligible for a save
+          retry. Use the other capability flags to determine which controls to show.
+          <code>providerAvailable</code> distinguishes live data from the most recent snapshot.
+          Adapter values are <code>available</code>, <code>missing</code>, and <code>blocked</code>.
+          Definitions live in <code>packages/contracts/src/index.ts</code>.
+        </p>
+<h2>Events and asynchronous work</h2>
+<pre><code>event: wifi-state
+data: {"instanceId":"4bf591e3-627e-4d35-a35f-2ce25f2ee07e","revision":9}
+</code></pre>
+<p>
+          The stream sends a revision on subscription and after state changes. Heartbeat comments
+          keep idle streams active. After a reconnect or a changed revision, read
+          <code>/state</code>. A new <code>instanceId</code> invalidates prior revisions and
+          operation IDs. A 202 response acknowledges the operation. Find it by ID in
+          <code>operations</code>, then read its result in <code>recentOperations</code> (up to 12)
+          as <code>success</code>, <code>cancelled</code>, or <code>failed</code> with a code. After
+          a request timeout, refresh the snapshot before resubmitting.
+        </p>
+<p>
+          In saved-network mode a confirmed new connection enters <code>phase: "saving"</code> while
+          NetworkManager stores the profile. Cancellation returns <code>CONFLICT</code> during this
+          phase. If saving fails, the connection result is <code>success</code> with the warning
+          <code>PROFILE_SAVE_FAILED</code>. Existing saved profiles are reused by UUID.
+        </p>
+<p>
+<code>canCheckConnectivity</code> indicates an active connection with check support.
+          Submit a check when no other operation is pending. The <code>connectivity</code> operation
+          is separate from <code>scan</code> and <code>connect</code>. A successful check means a
+          new observation is available. Read <code>connection.connectivity</code> for the actual
+          result, which may still be <code>captive</code>, <code>limited</code>, or
+          <code>unknown</code>. Live checks have a 25-second overall deadline. They can fail earlier
+          on a D-Bus timeout. Check failures leave Wi-Fi associated unless the underlying connection
+          changes.
+        </p>
+<h2>Error codes</h2>
+<pre><code>{
+  "error": {
+    "code": "NETWORK_NOT_FOUND",
+    "message": "This network is no longer in range."
+  }
+}</code></pre>
+<ul>
+<li>
+<strong>400, 413, or 415</strong> <code>INVALID_REQUEST</code> for invalid input,
+            oversized bodies, or unsupported media types. Live password format errors return HTTP
+            400 with <code>INVALID_WIFI_PASSWORD</code>.
+          </li>
+<li>
+<strong>401 or 403</strong> <code>UNAUTHORIZED</code>, <code>FORBIDDEN</code>,
+            <code>READ_ONLY</code>, <code>PROFILE_DENIED</code>, or <code>RADIO_DENIED</code>.
+          </li>
+<li>
+<strong>404</strong> <code>NETWORK_NOT_FOUND</code>, <code>PROFILE_NOT_FOUND</code>,
+            <code>OPERATION_NOT_FOUND</code>, or <code>NOT_FOUND</code>.
+          </li>
+<li>
+<strong>409</strong> <code>CONFLICT</code>, <code>RADIO_DISABLED</code>,
+            <code>ADAPTER_UNAVAILABLE</code>, <code>HARDWARE_BLOCKED</code>, or
+            <code>PROFILE_CHANGED</code>. A stale check target returns
+            <code>CONNECTION_CHANGED</code>. Unavailable system checks return
+            <code>CHECK_DISABLED</code>.
+          </li>
+<li>
+<strong>422</strong> <code>UNSUPPORTED_SECURITY</code>. <strong>500</strong>
+<code>INTERNAL_ERROR</code>.
+          </li>
+<li>
+<strong>Operation result</strong> <code>INCORRECT_PASSWORD</code> (simulated),
+            <code>AUTHENTICATION_FAILED</code> or <code>CONNECTION_DENIED</code> (live),
+            <code>NETWORK_NOT_FOUND</code> (an access point vanished during live activation),
+            <code>CONNECTION_FAILED</code>, <code>CONNECTION_TIMEOUT</code>,
+            <code>IP_CONFIG_FAILED</code>, <code>ADAPTER_UNAVAILABLE</code>,
+            <code>CHECK_DENIED</code>, <code>CHECK_TIMEOUT</code>, <code>CHECK_FAILED</code>,
+            <code>CHECK_DISABLED</code>, <code>CONNECTION_CHANGED</code>, <code>SCAN_DENIED</code>,
+            <code>SCAN_FAILED</code>, or <code>SCAN_TIMEOUT</code>. A provider outage uses
+            <code>PROVIDER_UNAVAILABLE</code> as an operation result or HTTP 503.
+            <code>PROFILE_FAILED</code> is HTTP 503 for a profile operation failure.
+            <code>RADIO_FAILED</code> is HTTP 503 when the radio change cannot be confirmed.
+          </li>
+</ul>

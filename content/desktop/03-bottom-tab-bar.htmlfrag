@@ -1,0 +1,769 @@
+<header>
+<h1>Bottom tab bar</h1>
+<p>Peak Desktop Environment · <code>peak-03-the-dock</code> · based on <code>8c40822cf39b</code></p>
+</header>
+<p>Firefox’s horizontal tab strip spans the bottom of each Peak workspace. Selecting a background tab raises its floating window, and selecting a floating window highlights its tab. Windows can slide behind the strip, which stays clickable where they overlap.</p>
+<p>The strip has a <code>#191919</code> background. It stays visible with one tab, with the vertical-tabs preference enabled, and in browser fullscreen. Page or video fullscreen hides it until you exit. The new-tab <strong>+</strong> stays beside the address bar.</p>
+<p>Dragging a tab off the strip cannot tear it off into a new browser window. <strong>Move to New Window</strong> is disabled for live workspace tabs and tab groups.</p>
+<p>See <a href="#tabs-in-windows">Tabs in windows</a> and <a href="#window-resizing">Window resizing</a> for the workspace controls.</p>
+<p>See <a href="#custom-dock">The custom dock</a> for quick-access bookmarks, the clock, and the shared dock background.</p>
+<h2>Try it</h2>
+<p>Close the running Peak window. From the fork’s root, refresh the frontend build and relaunch with a fresh startup cache.</p>
+<pre><code>./mach build faster
+MOZ_PURGE_CACHES=1 ./mach run</code></pre>
+<ol>
+<li>Use the <strong>+</strong> beside the address bar to open a second tab.</li>
+<li>Drag its window down so it overlaps the strip. Click the other tab and watch its window come to the front.</li>
+<li>Drag a tab up from the strip and release it over the workspace. The tab stays in its workspace.</li>
+<li>Press <kbd>F11</kbd> and check that the strip stays visible. Enter fullscreen from a page or video and exit again to check that the strip hides and returns.</li>
+</ol>
+<h2>Code changes</h2>
+<p>The patches show the current branch changes relative to the window resizing commit <code>315a861cdecb</code>.</p>
+<h3>Tab placement and appearance</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/themes/shared/browser-shared.css"><code>browser-shared.css</code></a></h4>
+<p>Positions <code>#TabsToolbar</code> above the workspace at the bottom of the browser. Applies the <code>#191919</code> background and light labels, with Firefox’s system palette available in forced-colors mode. Hides the strip’s new-tab controls and duplicate window chrome.</p>
+<details><summary>View patch for browser-shared.css</summary><pre><code>@@ -221,6 +221,10 @@ body {
+   appearance: none;
+   z-index: var(--browser-area-z-index-toolbox);
+ 
+<span class="diff-add">+  :root[workspace-window] &amp; {</span>
+<span class="diff-add">+    z-index: calc(var(--browser-area-z-index-sidebar-expand-on-hover) + 1);</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+</span>
+   &amp;[fullscreenShouldAnimate] {
+     transition: 0.8s margin-top ease-out;
+   }
+@@ -246,6 +250,13 @@ body {
+     /* Variables defined in browser-colors.css will be updated to use design tokens, see bug 1952566. */
+     /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens */
+     border-bottom-color: var(--chrome-content-separator-color);
+<span class="diff-add">+</span>
+<span class="diff-add">+    :root[workspace-window] &amp; {</span>
+<span class="diff-add">+      /* Keep the fixed tab strip relative to the viewport during menu bar reveal. */</span>
+<span class="diff-add">+      position: relative;</span>
+<span class="diff-add">+      /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens -- Cocoa supplies the live menu bar offset. */</span>
+<span class="diff-add">+      inset-block-start: var(--fullscreen-menubar-shift);</span>
+<span class="diff-add">+    }</span>
+   }
+ 
+   /* Mini window: the toolbar is pinned to the top of the window and slides in/out
+@@ -601,6 +612,37 @@ body {
+   --toolbar-edge-padding: 4px;
+ }
+ 
+<span class="diff-add">+#TabsToolbar {</span>
+<span class="diff-add">+  :root[workspace-window] &amp; {</span>
+<span class="diff-add">+    position: fixed;</span>
+<span class="diff-add">+    inset-inline: 0;</span>
+<span class="diff-add">+    inset-block-end: 0;</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    @media not (forced-colors) {</span>
+<span class="diff-add">+      --tab-text-color: var(--color-gray-0);</span>
+<span class="diff-add">+      --tab-text-color-hover: var(--tab-text-color);</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+      /* stylelint-disable-next-line stylelint-plugin-mozilla/use-design-tokens -- Peak's workspace tab strip color. */</span>
+<span class="diff-add">+      background-color: #191919;</span>
+<span class="diff-add">+      color: var(--tab-text-color);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    &gt; :is(</span>
+<span class="diff-add">+      .titlebar-spacer,</span>
+<span class="diff-add">+      .titlebar-buttonbox-container,</span>
+<span class="diff-add">+      .private-browsing-indicator-with-label,</span>
+<span class="diff-add">+      .private-browsing-indicator-button,</span>
+<span class="diff-add">+      .content-analysis-indicator</span>
+<span class="diff-add">+    ) {</span>
+<span class="diff-add">+      display: none;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    :is(#new-tab-button, #tabs-newtab-button) {</span>
+<span class="diff-add">+      display: none;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+}</span>
+<span class="diff-add">+</span>
+ /* There are no titlebar spacers or window controls before the tabs. Maximized
+  * and fullscreen windows leave the first tab at the screen edge, so that the
+  * edge stays clickable. */</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tab-bar-visibility.mjs"><code>tab-bar-visibility.mjs</code></a></h4>
+<p>Shows the strip in regular Peak workspaces and keeps titlebar controls in the upper toolbar. Kiosk windows and single-tab popups, taskbar tabs, and mini windows keep their visibility rules.</p>
+<details><summary>View patch for tab-bar-visibility.mjs</summary><pre><code>@@ -2,7 +2,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
+<span class="diff-remove">-/* global CustomTitlebar, gBrowser, gNavToolbox */</span>
+<span class="diff-add">+/* global BrowserHandler, CustomTitlebar, gBrowser, gNavToolbox */</span>
+ 
+ export const TabBarVisibility = {
+   _initialUpdateDone: false,
+@@ -19,9 +19,8 @@ export const TabBarVisibility = {
+     // assume only a single tab is loading.
+     let hasSingleTab = !gBrowser || gBrowser.visibleTabs.length == 1;
+ 
+<span class="diff-remove">-    // To prevent tabs being lost, hiding the tabs toolbar should only work</span>
+<span class="diff-remove">-    // when only a single tab is visible or tabs are displayed elsewhere.</span>
+<span class="diff-remove">-    let hideTabsToolbar = hasWorkspace || (isSingleTabWindow &amp;&amp; hasSingleTab);</span>
+<span class="diff-add">+    // Hide the strip for kiosk mode and single-tab popups, taskbar tabs, and mini windows.</span>
+<span class="diff-add">+    let hideTabsToolbar = hasWorkspace ? BrowserHandler.kiosk : hasSingleTab;</span>
+ 
+     // We only want a non-customized titlebar for popups. It should not be the
+     // case, but if a popup window contains more than one tab we re-enable
+@@ -34,11 +33,13 @@ export const TabBarVisibility = {
+       document.getElementById("TabsToolbar")
+     );
+ 
+<span class="diff-remove">-    gNavToolbox.toggleAttribute("tabs-hidden", hideTabsToolbar);</span>
+<span class="diff-add">+    let tabsAtTop = !hasWorkspace &amp;&amp; !hideTabsToolbar;</span>
+<span class="diff-add">+    gNavToolbox.toggleAttribute("tabs-hidden", !tabsAtTop);</span>
+<span class="diff-add">+    tabsToolbar.classList.toggle("browser-titlebar", !hasWorkspace);</span>
+     // Should the nav-bar and the toolbars underneath it look and function like
+<span class="diff-remove">-    // a titlebar? When the tabs toolbar is hidden they form the top edge of the</span>
+<span class="diff-add">+    // a titlebar? When the tabs toolbar isn't at the top they form the top edge of the</span>
+     // window, so they share the titlebar's background and inactive styling.
+<span class="diff-remove">-    let isTitlebar = CustomTitlebar.enabled &amp;&amp; hideTabsToolbar;</span>
+<span class="diff-add">+    let isTitlebar = CustomTitlebar.enabled &amp;&amp; !tabsAtTop;</span>
+     for (let id of ["nav-bar", "PersonalToolbar"]) {
+       document
+         .getElementById(id)</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/customizableui/CustomizableUI.sys.mjs"><code>CustomizableUI.sys.mjs</code></a></h4>
+<p>Uses horizontal tab placement while retaining the stored <code>sidebar.verticalTabs</code> preference.</p>
+<details><summary>View patch for CustomizableUI.sys.mjs</summary><pre><code>@@ -248,19 +248,6 @@ XPCOMUtils.defineLazyPreferenceGetter(
+   }
+ );
+ 
+<span class="diff-remove">-XPCOMUtils.defineLazyPreferenceGetter(</span>
+<span class="diff-remove">-  lazy,</span>
+<span class="diff-remove">-  "verticalTabsPref",</span>
+<span class="diff-remove">-  "sidebar.verticalTabs",</span>
+<span class="diff-remove">-  false,</span>
+<span class="diff-remove">-  (pref, oldVal, newVal) =&gt; {</span>
+<span class="diff-remove">-    lazy.log.debug(</span>
+<span class="diff-remove">-      `sidebar.verticalTabs change handler, calling updateTabStripOrientation with value: ${newVal}, gCurrentVerticalTabs: ${gCurrentVerticalTabs}`</span>
+<span class="diff-remove">-    );</span>
+<span class="diff-remove">-    CustomizableUIInternal.updateTabStripOrientation();</span>
+<span class="diff-remove">-  }</span>
+<span class="diff-remove">-);</span>
+<span class="diff-remove">-</span>
+ XPCOMUtils.defineLazyPreferenceGetter(
+   lazy,
+   "horizontalPlacementsPref",
+@@ -5785,7 +5772,8 @@ export var CustomizableUI = {
+   },
+ 
+   get verticalTabsEnabled() {
+<span class="diff-remove">-    return lazy.verticalTabsPref;</span>
+<span class="diff-add">+    // Peak workspaces use the horizontal tab strip regardless of the saved preference.</span>
+<span class="diff-add">+    return false;</span>
+   },
+ 
+   /**</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/themes/shared/tabbrowser/tabs.css"><code>tabs.css</code></a></h4>
+<p>Keeps horizontal tab sizing when the stored vertical-tabs preference is enabled.</p>
+<details><summary>View patch for tabs.css</summary><pre><code>@@ -87,7 +87,9 @@
+       --tab-margin-block: 4px;
+ 
+       @media -moz-pref("sidebar.verticalTabs") {
+<span class="diff-remove">-        --tab-margin-block: 2px;</span>
+<span class="diff-add">+        &amp;:not([workspace-window]) {</span>
+<span class="diff-add">+          --tab-margin-block: 2px;</span>
+<span class="diff-add">+        }</span>
+       }
+     }
+   }
+@@ -134,12 +136,14 @@
+   --tab-group-label-text-dark: var(--color-gray-100);
+ 
+   @media -moz-pref("sidebar.verticalTabs") {
+<span class="diff-remove">-    --tab-min-height: max(32px, calc(var(--tab-label-line-height) * 1em));</span>
+<span class="diff-remove">-    --tab-margin-block: var(--tab-margin-block-vertical);</span>
+<span class="diff-remove">-    --tab-padding-inline: var(--tab-padding-inline-vertical);</span>
+<span class="diff-add">+    &amp;:not([workspace-window]) {</span>
+<span class="diff-add">+      --tab-min-height: max(32px, calc(var(--tab-label-line-height) * 1em));</span>
+<span class="diff-add">+      --tab-margin-block: var(--tab-margin-block-vertical);</span>
+<span class="diff-add">+      --tab-padding-inline: var(--tab-padding-inline-vertical);</span>
+ 
+<span class="diff-remove">-    &amp;[uidensity="compact"] {</span>
+<span class="diff-remove">-      --tab-margin-inline-inner: 7px;</span>
+<span class="diff-add">+      &amp;[uidensity="compact"] {</span>
+<span class="diff-add">+        --tab-margin-inline-inner: 7px;</span>
+<span class="diff-add">+      }</span>
+     }
+   }
+ 
+@@ -152,7 +156,9 @@
+       --tab-margin-inline-inner: 9px;
+ 
+       @media -moz-pref("sidebar.verticalTabs") and (not (-moz-overlay-scrollbars)) {
+<span class="diff-remove">-        --tab-collapsed-scrollbar-extra: 2px;</span>
+<span class="diff-add">+        &amp;:not([workspace-window]) {</span>
+<span class="diff-add">+          --tab-collapsed-scrollbar-extra: 2px;</span>
+<span class="diff-add">+        }</span>
+       }
+     }
+ </code></pre></details>
+</section>
+<h3>Fullscreen and tab movement</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/base/content/browser-fullScreenAndPointerLock.js"><code>browser-fullScreenAndPointerLock.js</code></a></h4>
+<p>On macOS, the native menu bar reveal offsets the upper toolbox through CSS so the fixed tab strip stays anchored to the viewport.</p>
+<details><summary>View patch for browser-fullScreenAndPointerLock.js</summary><pre><code>@@ -533,10 +533,10 @@ var FullScreen = {
+       "--fullscreen-menubar-shift",
+       shiftSize &gt; 0 ? `${shiftSize}px` : ""
+     );
+<span class="diff-remove">-    let elementsToTranslate = [</span>
+<span class="diff-remove">-      gNavToolbox,</span>
+<span class="diff-remove">-      document.getElementById("vertical-tabs"),</span>
+<span class="diff-remove">-    ];</span>
+<span class="diff-add">+    let elementsToTranslate = [document.getElementById("vertical-tabs")];</span>
+<span class="diff-add">+    if (!gBrowser.workspaceEnabled) {</span>
+<span class="diff-add">+      elementsToTranslate.push(gNavToolbox);</span>
+<span class="diff-add">+    }</span>
+     if (
+       !Services.prefs.getBoolPref(
+         "layout.css.anchor-positioning.follows-transforms.enabled"</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/drag-and-drop.mjs"><code>drag-and-drop.mjs</code></a></h4>
+<p>Ends a workspace tab drag without opening a new window when the tab is released away from a drop target.</p>
+<details><summary>View patch for drag-and-drop.mjs</summary><pre><code>@@ -684,6 +684,7 @@ export class TabDragAndDrop {
+     if (
+       dt.mozUserCancelled ||
+       dt.dropEffect != "none" ||
+<span class="diff-add">+      gBrowser.workspaceEnabled ||</span>
+       !Services.prefs.getBoolPref("browser.tabs.allowTabDetach") ||
+       this._tabbrowserTabs._isCustomizing
+     ) {</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/Tabbrowser.sys.mjs"><code>Tabbrowser.sys.mjs</code></a></h4>
+<p>Rejects detach commands for workspace tabs before starting tab animations or opening a new window.</p>
+<details><summary>View patch for Tabbrowser.sys.mjs</summary><pre><code>@@ -8426,6 +8426,10 @@ export class Tabbrowser {
+    *   Key-value pairs that will be serialized into the features string.
+    */
+   replaceTabsWithWindow(contextTab, options = {}) {
+<span class="diff-add">+    if (this.workspaceEnabled) {</span>
+<span class="diff-add">+      return null;</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+</span>
+     if (Tabbrowser.isTabGroupLabel(contextTab)) {
+       // TODO bug 1967937: Pass contextTab.group instead.
+       return this.replaceTabWithWindow(contextTab, options);</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tab-context-menu.mjs"><code>tab-context-menu.mjs</code></a></h4>
+<p>Disables <strong>Move to New Window</strong> in the tab context menu.</p>
+<details><summary>View patch for tab-context-menu.mjs</summary><pre><code>@@ -1011,6 +1011,7 @@ export const TabContextMenu = {
+       (isFirstTab || splitAtStart) &amp;&amp; allSelectedTabsAdjacent;
+ 
+     menuItemById("context_openTabInWindow").disabled =
+<span class="diff-add">+      gBrowser.workspaceEnabled ||</span>
+       this.contextTab.hasAttribute("customizemode") ||
+       gBrowser.visibleTabs.length == 1;
+ </code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/tabgroup-menu.mjs"><code>tabgroup-menu.mjs</code></a></h4>
+<p>Disables the group editor’s new-window action and guards its command handler.</p>
+<details><summary>View patch for tabgroup-menu.mjs</summary><pre><code>@@ -485,6 +485,9 @@ export class MozTabbrowserTabGroupMenu extends MozXULElement {
+     this.#commandButtons.moveGroupToNewWindow.addEventListener(
+       "command",
+       () =&gt; {
+<span class="diff-add">+        if (gBrowser.workspaceEnabled) {</span>
+<span class="diff-add">+          return;</span>
+<span class="diff-add">+        }</span>
+         gBrowser.replaceGroupWithWindow(this.activeGroup, {
+           metricsContext: gBrowser.TabMetrics.userTriggeredContext(
+             gBrowser.TabMetrics.METRIC_SOURCE.TAB_GROUP_MENU
+@@ -953,7 +956,9 @@ export class MozTabbrowserTabGroupMenu extends MozXULElement {
+     });
+     /** @type {MozToolbarbutton} */ (
+       document.getElementById("tabGroupEditor_moveGroupToNewWindow")
+<span class="diff-remove">-    ).disabled = gBrowser.openTabs.length == this.activeGroup?.tabs.length;</span>
+<span class="diff-add">+    ).disabled =</span>
+<span class="diff-add">+      gBrowser.workspaceEnabled ||</span>
+<span class="diff-add">+      gBrowser.openTabs.length == this.activeGroup?.tabs.length;</span>
+     let linkCount = this.#getGroupLinks(this.activeGroup).length;
+     document.l10n.setAttributes(
+       this.#commandButtons.copyAllLinks,</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/base/content/main-popupset.js"><code>main-popupset.js</code></a></h4>
+<p>Applies the same restriction to a live group’s context menu based on the group’s source window.</p>
+<details><summary>View patch for main-popupset.js</summary><pre><code>@@ -232,8 +232,12 @@ document.addEventListener(
+             let popup = event.target.parentElement;
+             let tabGroupId = getContextTabGroupId(popup);
+             let tabGroup = gBrowser.getTabGroupById(tabGroupId);
+<span class="diff-add">+            let sourceBrowser = tabGroup.documentGlobal.gBrowser;</span>
+<span class="diff-add">+            if (sourceBrowser.workspaceEnabled) {</span>
+<span class="diff-add">+              break;</span>
+<span class="diff-add">+            }</span>
+             let source = getGroupsListSource(popup);
+<span class="diff-remove">-            tabGroup.documentGlobal.gBrowser.replaceGroupWithWindow(tabGroup, {</span>
+<span class="diff-add">+            sourceBrowser.replaceGroupWithWindow(tabGroup, {</span>
+               metricsContext: lazy.TabMetrics.userTriggeredContext(source),
+             });
+           }
+@@ -742,14 +746,12 @@ document.addEventListener(
+             "#open-tab-group-context-menu_moveToThisWindow"
+           ).disabled = tabGroupIsInThisWindow;
+ 
+<span class="diff-remove">-          // Disable "Move Group to New Window" menu option for tab groups</span>
+<span class="diff-remove">-          // that are the only things in their respective window.</span>
+<span class="diff-remove">-          let groupAloneInWindow =</span>
+<span class="diff-remove">-            tabGroup.tabs.length ==</span>
+<span class="diff-remove">-            tabGroup.documentGlobal.gBrowser.openTabs.length;</span>
+<span class="diff-add">+          let sourceBrowser = tabGroup.documentGlobal.gBrowser;</span>
+           event.target.querySelector(
+             "#open-tab-group-context-menu_moveToNewWindow"
+<span class="diff-remove">-          ).disabled = groupAloneInWindow;</span>
+<span class="diff-add">+          ).disabled =</span>
+<span class="diff-add">+            sourceBrowser.workspaceEnabled ||</span>
+<span class="diff-add">+            tabGroup.tabs.length == sourceBrowser.openTabs.length;</span>
+ 
+           // Only show "Share Group" when content sharing is enabled.
+           event.target.querySelector(</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/firefoxview/opentabs.mjs"><code>opentabs.mjs</code></a></h4>
+<p>Disables the new-window action for workspace tabs in Firefox View.</p>
+<details><summary>View patch for opentabs.mjs</summary><pre><code>@@ -820,6 +820,7 @@ class OpenTabsContextMenu extends MozLitElement {
+           : null}
+         &lt;panel-item
+           @click=${this.moveTabsToWindow}
+<span class="diff-add">+          ?disabled=${browserWindow.gBrowser.workspaceEnabled}</span>
+           data-l10n-id="fxviewtabrow-move-tab-window"
+           data-l10n-attrs="accesskey"
+         &gt;&lt;/panel-item&gt;</code></pre></details>
+</section>
+<h3>Regression coverage</h3>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js"><code>browser_tab_workspace.js</code></a></h4>
+<p>Checks single-tab visibility, placement with the vertical-tabs preference enabled, the location of the new-tab button, overlap hit testing, panel selection, and both kinds of fullscreen.</p>
+<details><summary>View patch for browser_tab_workspace.js</summary><pre><code>@@ -20,6 +20,124 @@ async function assertContentActiveElement(browser, selector, message) {
+   });
+ }
+ 
+<span class="diff-add">+add_task(async function test_WorkspaceBottomTabs() {</span>
+<span class="diff-add">+  await SpecialPowers.pushPrefEnv({</span>
+<span class="diff-add">+    set: [</span>
+<span class="diff-add">+      ["browser.startup.page", 0],</span>
+<span class="diff-add">+      ["sidebar.verticalTabs", true],</span>
+<span class="diff-add">+    ],</span>
+<span class="diff-add">+  });</span>
+<span class="diff-add">+  const win = await BrowserTestUtils.openNewBrowserWindow();</span>
+<span class="diff-add">+  const { document, gBrowser: tabbrowser } = win;</span>
+<span class="diff-add">+  const strip = document.getElementById("TabsToolbar");</span>
+<span class="diff-add">+  const bottomIsVisible = () =&gt; {</span>
+<span class="diff-add">+    const { bottom, height, left, right } = strip.getBoundingClientRect();</span>
+<span class="diff-add">+    return (</span>
+<span class="diff-add">+      height &gt; 0 &amp;&amp;</span>
+<span class="diff-add">+      Math.abs(bottom - win.innerHeight) &lt; 1 &amp;&amp;</span>
+<span class="diff-add">+      left === 0 &amp;&amp;</span>
+<span class="diff-add">+      Math.abs(right - win.innerWidth) &lt; 1</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+  };</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+  try {</span>
+<span class="diff-add">+    const first = tabbrowser.selectedTab;</span>
+<span class="diff-add">+    Assert.equal(tabbrowser.visibleTabs.length, 1, "The workspace has one tab");</span>
+<span class="diff-add">+    Assert.ok(bottomIsVisible(), "A single tab has a full-width bottom strip");</span>
+<span class="diff-add">+    Assert.ok(strip.contains(first), "The tab is in the horizontal strip");</span>
+<span class="diff-add">+    Assert.ok(!tabbrowser.tabContainer.verticalMode, "Tabs stay horizontal");</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      Services.prefs.getBoolPref("sidebar.verticalTabs"),</span>
+<span class="diff-add">+      "The saved vertical tabs preference is preserved"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    for (const id of ["tabs-newtab-button", "new-tab-button"]) {</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        document.getElementById(id).getBoundingClientRect().height,</span>
+<span class="diff-add">+        0,</span>
+<span class="diff-add">+        "The bottom strip has no new-tab button"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    const newTab = document.getElementById("workspace-new-tab-button");</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      newTab.closest("#nav-bar") &amp;&amp; newTab.getBoundingClientRect().height &gt; 0,</span>
+<span class="diff-add">+      "The new-tab button is visible next to the address bar"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const second = await BrowserTestUtils.openNewForegroundTab(</span>
+<span class="diff-add">+      tabbrowser,</span>
+<span class="diff-add">+      "data:text/html,&lt;!doctype html&gt;&lt;title&gt;Second page&lt;/title&gt;"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, first);</span>
+<span class="diff-add">+    const frontPanel = tabbrowser.getPanel(first.linkedBrowser);</span>
+<span class="diff-add">+    const rearPanel = tabbrowser.getPanel(second.linkedBrowser);</span>
+<span class="diff-add">+    const title = frontPanel.querySelector(".workspace-title");</span>
+<span class="diff-add">+    const { left, top } = title.getBoundingClientRect();</span>
+<span class="diff-add">+    EventUtils.synthesizeMouseAtPoint(</span>
+<span class="diff-add">+      left + 8,</span>
+<span class="diff-add">+      top + 8,</span>
+<span class="diff-add">+      { type: "mousedown" },</span>
+<span class="diff-add">+      win</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    for (const type of ["mousemove", "mouseup"]) {</span>
+<span class="diff-add">+      EventUtils.synthesizeMouseAtPoint(8, win.innerHeight - 2, { type }, win);</span>
+<span class="diff-add">+    }</span>
+<span class="diff-add">+    const panelRect = frontPanel.getBoundingClientRect();</span>
+<span class="diff-add">+    const tabRect = second.getBoundingClientRect();</span>
+<span class="diff-add">+    const x =</span>
+<span class="diff-add">+      (Math.max(tabRect.left, panelRect.left) +</span>
+<span class="diff-add">+        Math.min(tabRect.right, panelRect.right)) /</span>
+<span class="diff-add">+      2;</span>
+<span class="diff-add">+    const y = tabRect.top + tabRect.height / 2;</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      x &gt; panelRect.left &amp;&amp;</span>
+<span class="diff-add">+        x &lt; panelRect.right &amp;&amp;</span>
+<span class="diff-add">+        y &gt; panelRect.top &amp;&amp;</span>
+<span class="diff-add">+        y &lt; panelRect.bottom,</span>
+<span class="diff-add">+      "The front panel extends behind the second tab"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(document.elementFromPoint(x, y)?.closest("tab"), second);</span>
+<span class="diff-add">+    await BrowserTestUtils.switchTab(tabbrowser, () =&gt; {</span>
+<span class="diff-add">+      EventUtils.synthesizeMouseAtPoint(x, y, {}, win);</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      tabbrowser.selectedTab,</span>
+<span class="diff-add">+      second,</span>
+<span class="diff-add">+      "Clicking the bottom tab selects it"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.greater(</span>
+<span class="diff-add">+      Number(win.getComputedStyle(rearPanel).zIndex),</span>
+<span class="diff-add">+      Number(win.getComputedStyle(frontPanel).zIndex),</span>
+<span class="diff-add">+      "The selected panel rises to the front"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+</span>
+<span class="diff-add">+    const browser = second.linkedBrowser;</span>
+<span class="diff-add">+    browser.focus();</span>
+<span class="diff-add">+    const root = document.documentElement;</span>
+<span class="diff-add">+    await SpecialPowers.spawn(browser, [], async () =&gt; {</span>
+<span class="diff-add">+      content.document.notifyUserGestureActivation();</span>
+<span class="diff-add">+      await content.document.documentElement.requestFullscreen();</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(() =&gt;</span>
+<span class="diff-add">+      root.hasAttribute("inDOMFullscreen")</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      win.getComputedStyle(strip).visibility,</span>
+<span class="diff-add">+      "collapse",</span>
+<span class="diff-add">+      "Page fullscreen hides the bottom strip"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await SpecialPowers.spawn(browser, [], () =&gt;</span>
+<span class="diff-add">+      content.document.exitFullscreen()</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await TestUtils.waitForCondition(</span>
+<span class="diff-add">+      () =&gt; !root.hasAttribute("inDOMFullscreen")</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    Assert.ok(bottomIsVisible(), "Exiting page fullscreen restores the strip");</span>
+<span class="diff-add">+  } finally {</span>
+<span class="diff-add">+    await BrowserTestUtils.closeWindow(win);</span>
+<span class="diff-add">+    await SpecialPowers.popPrefEnv();</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+});</span>
+<span class="diff-add">+</span>
+ add_task(async function test_WorkspacePanelActivationAndDrag() {
+   await SpecialPowers.pushPrefEnv({
+     set: [
+@@ -230,13 +348,20 @@ add_task(async function test_WorkspacePanelActivationAndDrag() {
+         fullscreen,
+         "F11 toggles browser fullscreen"
+       );
+<span class="diff-add">+      const strip = win.document.getElementById("TabsToolbar");</span>
+<span class="diff-add">+      Assert.equal(</span>
+<span class="diff-add">+        win.getComputedStyle(strip).visibility,</span>
+<span class="diff-add">+        "visible",</span>
+<span class="diff-add">+        "The bottom strip stays visible on entering and exiting F11"</span>
+<span class="diff-add">+      );</span>
+<span class="diff-add">+      Assert.less(</span>
+<span class="diff-add">+        Math.abs(strip.getBoundingClientRect().bottom - win.innerHeight),</span>
+<span class="diff-add">+        1,</span>
+<span class="diff-add">+        "The tab strip stays at the bottom"</span>
+<span class="diff-add">+      );</span>
+       await assertLive();
+     }
+ 
+<span class="diff-remove">-    Assert.ok(</span>
+<span class="diff-remove">-      win.document.getElementById("TabsToolbar").collapsed,</span>
+<span class="diff-remove">-      "The regular horizontal tab selector is hidden"</span>
+<span class="diff-remove">-    );</span>
+     const opened = BrowserTestUtils.waitForEvent(
+       tabbrowser.tabContainer,
+       "TabOpen"
+@@ -352,9 +477,7 @@ add_task(async function test_WorkspacePanelActivationAndDrag() {
+ 
+     await SpecialPowers.pushPrefEnv({ set: [["sidebar.verticalTabs", true]] });
+     try {
+<span class="diff-remove">-      await TestUtils.waitForCondition(</span>
+<span class="diff-remove">-        () =&gt; tabbrowser.tabContainer.verticalMode</span>
+<span class="diff-remove">-      );</span>
+<span class="diff-add">+      Assert.ok(!tabbrowser.tabContainer.verticalMode, "Tabs stay horizontal");</span>
+       Assert.equal(
+         win.document.getElementById("vertical-tabs").getBoundingClientRect()
+           .width,
+@@ -434,16 +557,20 @@ add_task(async function test_WorkspacePanelResize() {
+           handle.hasPointerCapture(pointerId),
+           "The grip captures the pointer"
+         );
+<span class="diff-remove">-        await move((clientX, clientY) =&gt; {</span>
+<span class="diff-remove">-          endX = clientX;</span>
+<span class="diff-remove">-          endY = clientY;</span>
+<span class="diff-remove">-          EventUtils.synthesizeMouseAtPoint(</span>
+<span class="diff-remove">-            endX,</span>
+<span class="diff-remove">-            endY,</span>
+<span class="diff-remove">-            { type: "mousemove" },</span>
+<span class="diff-remove">-            win</span>
+<span class="diff-remove">-          );</span>
+<span class="diff-remove">-        }, x, y);</span>
+<span class="diff-add">+        await move(</span>
+<span class="diff-add">+          (clientX, clientY) =&gt; {</span>
+<span class="diff-add">+            endX = clientX;</span>
+<span class="diff-add">+            endY = clientY;</span>
+<span class="diff-add">+            EventUtils.synthesizeMouseAtPoint(</span>
+<span class="diff-add">+              endX,</span>
+<span class="diff-add">+              endY,</span>
+<span class="diff-add">+              { type: "mousemove" },</span>
+<span class="diff-add">+              win</span>
+<span class="diff-add">+            );</span>
+<span class="diff-add">+          },</span>
+<span class="diff-add">+          x,</span>
+<span class="diff-add">+          y</span>
+<span class="diff-add">+        );</span>
+       } finally {
+         EventUtils.synthesizeMouseAtPoint(endX, endY, { type: "mouseup" }, win);
+       }
+@@ -488,8 +615,16 @@ add_task(async function test_WorkspacePanelResize() {
+       move(bounds.right - 1, bounds.bottom - 1)
+     );
+     const expanded = panel.getBoundingClientRect();
+<span class="diff-remove">-    assertNear(expanded.right, bounds.right, "The east edge stops at the workspace");</span>
+<span class="diff-remove">-    assertNear(expanded.bottom, bounds.bottom, "The south edge stops at the workspace");</span>
+<span class="diff-add">+    assertNear(</span>
+<span class="diff-add">+      expanded.right,</span>
+<span class="diff-add">+      bounds.right,</span>
+<span class="diff-add">+      "The east edge stops at the workspace"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    assertNear(</span>
+<span class="diff-add">+      expanded.bottom,</span>
+<span class="diff-add">+      bounds.bottom,</span>
+<span class="diff-add">+      "The south edge stops at the workspace"</span>
+<span class="diff-add">+    );</span>
+     assertNear(expanded.left, smallest.left, "The left edge stays fixed");
+     assertNear(expanded.top, smallest.top, "The top edge stays fixed");
+ 
+@@ -503,7 +638,11 @@ add_task(async function test_WorkspacePanelResize() {
+     }, "The workspace shrinks below the preferred size");
+     const fitted = panel.getBoundingClientRect();
+     const smallerBounds = deck.getBoundingClientRect();
+<span class="diff-remove">-    assertRect(fitted, smallerBounds, "The rectangle fits the smaller workspace");</span>
+<span class="diff-add">+    assertRect(</span>
+<span class="diff-add">+      fitted,</span>
+<span class="diff-add">+      smallerBounds,</span>
+<span class="diff-add">+      "The rectangle fits the smaller workspace"</span>
+<span class="diff-add">+    );</span>
+     await resizeBrowser(outerWidth, outerHeight);
+     assertRect(
+       panel.getBoundingClientRect(),</code></pre></details>
+</section>
+<section>
+<h4><a href="../Peak-Desktop-Environment/browser/components/tabbrowser/test/browser/tabs/browser_tab_detach_fullscreen.js"><code>browser_tab_detach_fullscreen.js</code></a></h4>
+<p>Verifies that dragging off the strip cannot detach a workspace tab in a normal or F11 window. Checks that the tab menu and group editor disable <strong>Move to New Window</strong>.</p>
+<details><summary>View patch for browser_tab_detach_fullscreen.js</summary><pre><code>@@ -3,53 +3,18 @@
+ 
+ "use strict";
+ 
+<span class="diff-remove">-// Only macOS leaves the position of a window detached from fullscreen unset.</span>
+<span class="diff-remove">-// Other platforms need the drop position to select the destination screen.</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-/**</span>
+<span class="diff-remove">- * Drags aTab out of the tab strip and returns the properties that would have</span>
+<span class="diff-remove">- * been passed to the new window, without opening one.</span>
+<span class="diff-remove">- *</span>
+<span class="diff-remove">- * @param {MozTabbrowserTab} aTab</span>
+<span class="diff-remove">- * @returns {object}</span>
+<span class="diff-remove">- */</span>
+<span class="diff-remove">-async function detachTabWithoutOpeningWindow(aTab) {</span>
+<span class="diff-remove">-  await BrowserTestUtils.allTabOpenAnimationsFinished(window);</span>
+<span class="diff-remove">-  let props;</span>
+<span class="diff-remove">-  let originalFn = gBrowser.replaceTabsWithWindow;</span>
+<span class="diff-remove">-  gBrowser.replaceTabsWithWindow = (contextTab, options) =&gt; {</span>
+<span class="diff-remove">-    props = options;</span>
+<span class="diff-remove">-    return null;</span>
+<span class="diff-remove">-  };</span>
+<span class="diff-remove">-  try {</span>
+<span class="diff-remove">-    await EventUtils.synthesizePlainDragAndDrop({</span>
+<span class="diff-remove">-      srcElement: aTab,</span>
+<span class="diff-remove">-      // destElement is null because tab detaching happens due to a</span>
+<span class="diff-remove">-      // drag'n'drop on an invalid drop target.</span>
+<span class="diff-remove">-      destElement: null,</span>
+<span class="diff-remove">-      // Don't move horizontally because that could cause a tab move</span>
+<span class="diff-remove">-      // animation, and there's code to prevent a tab detaching if the dragged</span>
+<span class="diff-remove">-      // tab is released while the animation is running.</span>
+<span class="diff-remove">-      stepX: 0,</span>
+<span class="diff-remove">-      stepY: 100,</span>
+<span class="diff-remove">-    });</span>
+<span class="diff-remove">-  } finally {</span>
+<span class="diff-remove">-    gBrowser.replaceTabsWithWindow = originalFn;</span>
+<span class="diff-remove">-  }</span>
+<span class="diff-remove">-  return props;</span>
+<span class="diff-remove">-}</span>
+<span class="diff-remove">-</span>
+ async function toggleFullScreen() {
+<span class="diff-remove">-  let fullScreenToggled = BrowserTestUtils.waitForEvent(window, "fullscreen");</span>
+<span class="diff-add">+  let toggled = BrowserTestUtils.waitForEvent(window, "fullscreen");</span>
+   document.getElementById("View:FullScreen").doCommand();
+<span class="diff-remove">-  await fullScreenToggled;</span>
+<span class="diff-add">+  await toggled;</span>
+ }
+ 
+ add_setup(async function () {
+   await SpecialPowers.pushPrefEnv({
+<span class="diff-remove">-    // Keep the tab strip visible in fullscreen so that we can drag a tab out</span>
+<span class="diff-remove">-    // of it.</span>
+<span class="diff-remove">-    set: [["browser.fullscreen.autohide", false]],</span>
+<span class="diff-add">+    set: [</span>
+<span class="diff-add">+      ["browser.fullscreen.autohide", false],</span>
+<span class="diff-add">+      ["browser.tabs.allowTabDetach", true],</span>
+<span class="diff-add">+    ],</span>
+   });
+   registerCleanupFunction(async () =&gt; {
+     if (window.fullScreen) {
+@@ -58,52 +23,78 @@ add_setup(async function () {
+   });
+ });
+ 
+<span class="diff-remove">-add_task(async function test_detach_from_normal_window() {</span>
+<span class="diff-remove">-  let tab = await BrowserTestUtils.openNewForegroundTab(</span>
+<span class="diff-remove">-    gBrowser,</span>
+<span class="diff-remove">-    "about:blank"</span>
+<span class="diff-remove">-  );</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-  let props = await detachTabWithoutOpeningWindow(tab);</span>
+<span class="diff-remove">-  ok(props, "The tab was detached");</span>
+<span class="diff-remove">-  ok(Number.isFinite(props.screenX), "The drop position was passed along");</span>
+<span class="diff-remove">-  ok(Number.isFinite(props.screenY), "The drop position was passed along");</span>
+<span class="diff-remove">-  ok(</span>
+<span class="diff-remove">-    !props.suppressinitialfullscreen,</span>
+<span class="diff-remove">-    "The new window doesn't need to suppress its initial fullscreen"</span>
+<span class="diff-remove">-  );</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-  BrowserTestUtils.removeTab(tab);</span>
+<span class="diff-remove">-});</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-add_task(async function test_detach_from_fullscreen_window() {</span>
+<span class="diff-remove">-  let tab = await BrowserTestUtils.openNewForegroundTab(</span>
+<span class="diff-remove">-    gBrowser,</span>
+<span class="diff-remove">-    "about:blank"</span>
+<span class="diff-remove">-  );</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-  await toggleFullScreen();</span>
+<span class="diff-remove">-  ok(window.fullScreen, "The window is in fullscreen");</span>
+<span class="diff-add">+add_task(</span>
+<span class="diff-add">+  async function test_workspace_tabs_cannot_be_dragged_to_a_new_window() {</span>
+<span class="diff-add">+    await BrowserTestUtils.withNewTab("about:blank", async browser =&gt; {</span>
+<span class="diff-add">+      const tab = gBrowser.getTabForBrowser(browser);</span>
+<span class="diff-add">+      await BrowserTestUtils.allTabOpenAnimationsFinished(window);</span>
+<span class="diff-add">+      const original = gBrowser.replaceTabsWithWindow;</span>
+<span class="diff-add">+      let detachAttempts = 0;</span>
+<span class="diff-add">+      gBrowser.replaceTabsWithWindow = () =&gt; {</span>
+<span class="diff-add">+        detachAttempts++;</span>
+<span class="diff-add">+        return null;</span>
+<span class="diff-add">+      };</span>
+<span class="diff-add">+      try {</span>
+<span class="diff-add">+        for (const fullscreen of [false, true]) {</span>
+<span class="diff-add">+          if (fullscreen) {</span>
+<span class="diff-add">+            await toggleFullScreen();</span>
+<span class="diff-add">+          }</span>
+<span class="diff-add">+          Assert.equal(</span>
+<span class="diff-add">+            window.fullScreen,</span>
+<span class="diff-add">+            fullscreen,</span>
+<span class="diff-add">+            "Expected fullscreen state"</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+          await EventUtils.synthesizePlainDragAndDrop({</span>
+<span class="diff-add">+            srcElement: tab,</span>
+<span class="diff-add">+            destElement: null,</span>
+<span class="diff-add">+            stepX: 0,</span>
+<span class="diff-add">+            stepY: -100,</span>
+<span class="diff-add">+          });</span>
+<span class="diff-add">+          Assert.equal(</span>
+<span class="diff-add">+            detachAttempts,</span>
+<span class="diff-add">+            0,</span>
+<span class="diff-add">+            "Dragging off the strip cannot detach"</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+          Assert.equal(</span>
+<span class="diff-add">+            tab.linkedBrowser,</span>
+<span class="diff-add">+            browser,</span>
+<span class="diff-add">+            "The tab stays in its workspace"</span>
+<span class="diff-add">+          );</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      } finally {</span>
+<span class="diff-add">+        gBrowser.replaceTabsWithWindow = original;</span>
+<span class="diff-add">+        if (window.fullScreen) {</span>
+<span class="diff-add">+          await toggleFullScreen();</span>
+<span class="diff-add">+        }</span>
+<span class="diff-add">+      }</span>
+<span class="diff-add">+    });</span>
+<span class="diff-add">+  }</span>
+<span class="diff-add">+);</span>
+ 
+<span class="diff-remove">-  let props = await detachTabWithoutOpeningWindow(tab);</span>
+<span class="diff-remove">-  ok(props, "The tab was detached");</span>
+<span class="diff-remove">-  if (AppConstants.platform == "macosx") {</span>
+<span class="diff-remove">-    ok(</span>
+<span class="diff-remove">-      !("screenX" in props) &amp;&amp; !("screenY" in props),</span>
+<span class="diff-remove">-      "The new window picks its own position"</span>
+<span class="diff-add">+add_task(async function test_workspace_move_to_new_window_commands() {</span>
+<span class="diff-add">+  await BrowserTestUtils.withNewTab("about:blank", async browser =&gt; {</span>
+<span class="diff-add">+    const tab = gBrowser.getTabForBrowser(browser);</span>
+<span class="diff-add">+    const menu = await openTabContextMenu(tab);</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      document.getElementById("context_openTabInWindow").disabled,</span>
+<span class="diff-add">+      "Move Tab to New Window is disabled"</span>
+     );
+<span class="diff-remove">-    is(</span>
+<span class="diff-remove">-      props.suppressinitialfullscreen,</span>
+<span class="diff-remove">-      1,</span>
+<span class="diff-remove">-      "The new window doesn't enter fullscreen on its initial show"</span>
+<span class="diff-add">+    await closeTabContextMenu(menu);</span>
+<span class="diff-add">+    Assert.equal(</span>
+<span class="diff-add">+      gBrowser.replaceTabsWithWindow(tab),</span>
+<span class="diff-add">+      null,</span>
+<span class="diff-add">+      "The detach command is blocked"</span>
+     );
+<span class="diff-remove">-  } else {</span>
+<span class="diff-remove">-    ok(Number.isFinite(props.screenX), "The drop position was passed along");</span>
+<span class="diff-remove">-    ok(Number.isFinite(props.screenY), "The drop position was passed along");</span>
+<span class="diff-remove">-  }</span>
+<span class="diff-remove">-</span>
+<span class="diff-remove">-  await toggleFullScreen();</span>
+<span class="diff-remove">-  ok(!window.fullScreen, "The window left fullscreen");</span>
+ 
+<span class="diff-remove">-  BrowserTestUtils.removeTab(tab);</span>
+<span class="diff-add">+    const group = gBrowser.addTabGroup([tab]);</span>
+<span class="diff-add">+    const editor = document.getElementById("tab-group-editor");</span>
+<span class="diff-add">+    const shown = BrowserTestUtils.waitForPopupEvent(editor.panel, "shown");</span>
+<span class="diff-add">+    editor.openEditModal(group);</span>
+<span class="diff-add">+    await shown;</span>
+<span class="diff-add">+    Assert.ok(</span>
+<span class="diff-add">+      document.getElementById("tabGroupEditor_moveGroupToNewWindow").disabled,</span>
+<span class="diff-add">+      "Move Group to New Window is disabled"</span>
+<span class="diff-add">+    );</span>
+<span class="diff-add">+    await closeTabContextMenu(editor.panel);</span>
+<span class="diff-add">+  });</span>
+ });</code></pre></details>
+</section>
+<h2>Verification</h2>
+<p>Five Linux browser tests completed with 257 expected results, including the drag-off, menu command, workspace, overflow, and cross-window drag checks. A separate Firefox probe confirmed the background and label colors in light and dark modes and the system palette in forced-colors mode.</p>
+<p>Run the workspace test headlessly. Use a display for the native drag and detach tests.</p>
+<pre><code>./mach mochitest --headless browser/components/tabbrowser/test/browser/tabs/browser_tab_workspace.js
+./mach mochitest \
+  browser/components/tabbrowser/test/browser/tabs/browser_overflowScroll.js \
+  browser/components/tabbrowser/test/browser/tabs/browser_tab_detach_fullscreen.js \
+  browser/components/tabbrowser/test/browser/tabs/browser_tab_drag_drop_perwindow.js \
+  browser/components/tabbrowser/test/browser/tabs/browser_tabContextMenu_altStructure.js</code></pre>
