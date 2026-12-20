@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = {
     'start': 'Start here',
     'architecture': 'Architecture & design',
-    'settings': 'System Settings & Wi-Fi',
+    'settings': 'System Settings',
     'desktop': 'Desktop Environment',
     'development': 'Development & release',
 }

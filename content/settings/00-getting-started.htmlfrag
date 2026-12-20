@@ -1,6 +1,6 @@
 <header><h1>Getting started</h1></header>
 <p class="intro">
-          Run System Settings on Linux Mint with Firefox and a local simulation of Wi-Fi hardware.
+          Run System Settings on Linux Mint with Firefox, simulated Wi-Fi, and live controls for sound and supported displays.
         </p>
 <h2 id="prerequisites">Prerequisites</h2>
 <ul>
@@ -19,27 +19,29 @@
 <pre><code>npm install
 npm run dev</code></pre>
 <p>
-          In Firefox, open <code>http://127.0.0.1:5173/</code> for Settings or
-          <code>http://127.0.0.1:5173/docs/</code> for documentation through the development proxy.
-          Select <strong>Common Ground</strong>, try an incorrect password, then retry with
-          <code>common-demo-24</code>.
+          In Firefox, open <code>http://127.0.0.1:5173/</code> and sign in with the username
+          <code>peak</code> and the temporary password printed in the terminal. The handbook is at
+          <code>http://127.0.0.1:5173/docs/</code> through the development proxy.
         </p>
-<h2>Practice portal recovery offline</h2>
+<h2 id="practice-portal-recovery-offline">Captive portal development fixture</h2>
 <pre><code>PEAK_WIFI_SCENARIO=check-failure PEAK_WIFI_DETERMINISTIC=1 npm run dev</code></pre>
 <p>
-          On Corner Café, select <strong>Check again</strong> to trigger a simulated failure. Select
-          <strong>Simulate sign-in</strong> to restore access. See
-          <a href="#wifi-settings--internet">Internet access and sign-in</a> for live testing.
+          This fixture starts on the simulated Corner Café captive portal and makes the first
+          connectivity operation fail. See <a href="#wifi-settings--development-scenarios">Wi-Fi
+          development scenarios</a>.
         </p>
 <h2>Run the compiled app</h2>
 <pre><code>npm run build
 npm run start</code></pre>
 <p>
           Open <code>http://127.0.0.1:3800/</code> or visit
-          <code>http://127.0.0.1:3800/docs/</code>. Run peakd as your regular user. The compiled
-          runtime starts with the demo fixture.
+          <code>http://127.0.0.1:3800/docs/</code>. Run peakd as your regular user and use the
+          terminal-issued sign-in for Settings. The compiled runtime starts with the Wi-Fi demo fixture.
+          <a href="#display-settings">Display</a> uses the host's available backlights and display modes.
+          <a href="#sound-settings">Sound</a> reads the active user's actual default output through
+          <code>wpctl</code>.
         </p>
-<h2>Try live Wi-Fi scanning</h2>
+<h2 id="try-live-wi-fi-scanning">Live Wi-Fi discovery runtime</h2>
 <p>
           On Linux Mint, ensure NetworkManager is running and systemd's <code>busctl</code> is
           available. Stop the mock stack and run this command in an unprivileged Linux terminal
@@ -48,17 +50,20 @@ npm run start</code></pre>
 <pre><code>npm run dev:system</code></pre>
 <p>
           Open <code>http://127.0.0.1:3800/</code> in Firefox. When prompted, use the username
-          <code>peak</code> and the temporary password printed in the terminal. Use
-          <strong>Refresh</strong> to request a scan. The live runtime serves a compiled app from
-          peakd and requires a rebuild to pick up source changes. The temporary password expires
-          when peakd stops.
+          <code>peak</code> and the temporary password printed in the terminal. The live runtime
+          serves a compiled app from peakd and requires a rebuild to pick up source changes. The
+          temporary password expires when peakd stops.
         </p>
 <p>
           If NetworkManager rejects the scan, check that your Linux session has permission to scan
           and that the Wi-Fi radio is enabled. If peakd cannot access the system bus, start it from
           the host desktop session.
         </p>
-<h2>Try a temporary live Wi-Fi connection</h2>
+<p>
+          To enable and check hardware brightness in this runtime, see
+          <a href="#display-settings--configure-a-linux-mint-development-workstation">Configure a Linux Mint development workstation</a>.
+        </p>
+<h2 id="try-a-temporary-live-wi-fi-connection">Temporary Wi-Fi connection runtime</h2>
 <p>
           Use the same Linux desktop session with NetworkManager, <code>/usr/bin/python3</code>,
           <code>python3-dbus</code>, and <code>python3-gi</code> (including GLib). Joining can
@@ -67,38 +72,22 @@ npm run start</code></pre>
         </p>
 <pre><code>npm run dev:system -- --connect</code></pre>
 <p>
-          Sign in with the new terminal credential. Select an open, WPA2 Personal, or WPA3 Personal
-          network and choose <strong>Connect</strong>. Enter that network's password if prompted.
-          You can cancel while connecting or disconnect through <strong>Details</strong>. Stopping
-          peakd also ends temporary connections it created. If authorization is denied, use your
-          active, unprivileged desktop session and check its existing NetworkManager permissions.
+          This mode enables temporary connections. The daemon authenticates using the new terminal
+          credential, and NetworkManager applies the launching session's existing permissions.
+          <a href="#wifi-settings--temporary-live-connections">Temporary connection behavior</a>.
         </p>
-<h2>Manage saved Wi-Fi networks</h2>
+<h2 id="manage-saved-wi-fi-networks">Saved Wi-Fi profile runtime</h2>
 <p>
           Use the live connection prerequisites above and NetworkManager 1.44 or later. Start from
           an unprivileged Linux desktop terminal and sign in with the new terminal credential.
         </p>
 <pre><code>npm run dev:system -- --profiles</code></pre>
-<ol>
-<li>
-            Join a test network. Settings saves its profile automatically after a successful
-            connection. Automatic connection starts off.
-          </li>
-<li>Open <strong>Details</strong> under Current network to see the saved preferences.</li>
-<li>
-            Disconnect and find the profile under <strong>Known networks</strong>. Open its details
-            to reconnect or set <strong>Connect automatically</strong>.
-          </li>
-<li>
-            Restart peakd to check that the profile persists. Use
-            <strong>Forget network</strong> and confirm to remove your test profile.
-          </li>
-</ol>
 <p>
-          Known networks includes supported private profiles owned only by the launching Linux user.
-          NetworkManager makes the final authorization decision for saved profile changes.
+          This mode adds private profile management. NetworkManager makes the final authorization
+          decision for saved profile changes. <a href="#wifi-settings--saved-live-networks">Saved
+          profile behavior</a>.
         </p>
-<h2 id="radio">Use the live Wi-Fi switch</h2>
+<h2 id="radio">Live Wi-Fi radio permission</h2>
 <p>
           Stop the running Peak OS process before restarting it with radio control. Use
           <code>npm run dev:system -- --radio</code> for scanning and radio control, or keep
@@ -106,14 +95,14 @@ npm run start</code></pre>
         </p>
 <pre><code>npm run dev:system -- --profiles --radio</code></pre>
 <p>
-          Sign in with the new terminal credential. The switch controls all Wi-Fi adapters managed
-          by NetworkManager. Turning Wi-Fi off drops active Wi-Fi connections. If NetworkManager
-          denies the change, check your desktop session's existing Wi-Fi radio permission.
+          This flag enables API access to the NetworkManager-wide Wi-Fi radio. NetworkManager still
+          checks the desktop session's radio permission, and turning the radio off drops active
+          Wi-Fi connections.
         </p>
 <h2>Work offline</h2>
 <p>
-          Once dependencies are installed and the app is built, Settings and the simulated service
-          work without internet access. You can also open <code>docs/index.html</code> directly in
+          Once dependencies are installed and the app is built, Settings works without internet access.
+          You can also open <code>docs/index.html</code> directly in
           Firefox. Every documentation page includes its own navigation.
         </p>
 <h2>Troubleshooting</h2>

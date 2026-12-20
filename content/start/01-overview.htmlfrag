@@ -14,7 +14,7 @@
         </p>
 <div class="links">
 <a href="#getting-started"><strong>Get started</strong><span>Install and run the simulator.</span></a>
-<a href="#wifi-settings"><strong>Try Wi-Fi settings</strong><span>Find demo passwords and scenarios.</span></a>
+<a href="#wifi-settings"><strong>Wi-Fi settings</strong><span>See how live Wi-Fi connects to NetworkManager.</span></a>
 <a href="#architecture"><strong>Explore the architecture</strong><span>Follow requests from the browser to the hardware boundary.</span></a>
 <a href="#wifi-api"><strong>Read the Wi-Fi API</strong><span>See the shared contract and examples.</span></a>
 </div>

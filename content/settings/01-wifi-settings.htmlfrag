@@ -1,143 +1,164 @@
 <header><h1>Wi-Fi settings</h1></header>
 <p class="intro">
-          Wi-Fi Settings supports simulated hardware, live scanning, temporary connections, and
-          private saved profiles. Association and internet reachability appear separately.
-        </p>
+  Wi-Fi Settings reports radio state, nearby networks, the current connection, and eligible saved
+  profiles. It supports scanning, connecting, and checking internet reachability separately from
+  Wi-Fi association. The Settings client uses the local <a href="#wifi-api">Wi-Fi API</a> in
+  <code>peakd</code>.
+</p>
+
 <h2>Wi-Fi on the Peak OS image</h2>
 <p>
-          Open Settings from the Peak Desktop Environment dock. Turn Wi-Fi on and choose a network
-          under Other networks. Enter the Wi-Fi password when asked. NetworkManager keeps saved
-          networks on the installed system. Networks saved in a live session last until reboot.
-        </p>
+  The packaged desktop enables NetworkManager discovery, connections, private profile management,
+  and radio control. NetworkManager stores saved profiles on the installed system. Profiles saved
+  in a live image session last until reboot. The workspace defaults to the in-memory Wi-Fi provider
+  and has separate NetworkManager modes for discovery, temporary connections, and saved profiles.
+  Radio control is independently enabled in workspace live modes. NetworkManager applies its
+  existing system permissions to each live operation.
+  <a href="#getting-started--try-live-wi-fi-scanning">Workspace runtime configuration</a>,
+  <a href="../peak-os/services/peakd/src/config/config.ts">daemon configuration</a>.
+</p>
+
 <h2>Live NetworkManager discovery</h2>
 <p>
-          Use <code>npm run dev:system</code> and authenticate as described in
-          <a href="#getting-started">Getting started</a>. Settings displays the selected
-          adapter's radio state, nearby access points, and the active Wi-Fi connection when
-          NetworkManager reports one. During a scan, Settings waits for a new
-          <code>LastScan</code> value. Permission denial, scan failure, and timeout appear in
-          Settings.
-        </p>
-<p>
-          The provider presents a single adapter, preferring an active connection and then a managed
-          Wi-Fi device. Access points with identical raw SSIDs and security type share one opaque ID
-          and show the strongest signal in the nearby list. Hidden networks are omitted. If
-          NetworkManager goes away, Settings shows the last observed data and resumes discovery when
-          service returns.
-        </p>
-<p>
-<a href="#getting-started--radio">Start with <code>--radio</code></a> to enable the
-          live Wi-Fi switch in any live mode. The switch controls all NetworkManager Wi-Fi adapters
-          and is unavailable while a Wi-Fi operation is running, when there is no adapter, or when
-          Wi-Fi is blocked by hardware. Turning Wi-Fi off drops the current connection and clears
-          nearby networks. Saved profiles remain available.
-        </p>
+  The provider presents one Wi-Fi adapter, preferring an activated adapter, then a managed adapter,
+  then the first remaining Wi-Fi device. Access points with identical raw SSIDs and security type
+  share an opaque network ID and the strongest signal represents the group. Hidden networks are
+  omitted. A scan completes when the selected adapter's <code>LastScan</code> advances after
+  NetworkManager accepts the request. The radio setting is NetworkManager-wide. Disabling it drops
+  active Wi-Fi connections and clears nearby networks while keeping saved profiles.
+  <a href="../peak-os/services/peakd/src/modules/wifi/providers/network-manager/discovery.ts">Discovery code</a>.
+</p>
+
 <h2 id="internet">Internet access and sign-in</h2>
 <p>
-<strong>Connected</strong> means the device has joined Wi-Fi. Select the info button in
-          Current network to see the internet status separately. All live modes read the selected
-          adapter's IPv4 and IPv6 results. A full connection on either family takes precedence,
-          followed by a captive portal, limited access, and unknown status. When system checks are
-          disabled or unconfigured, Settings reports unknown and leaves that preference alone.
-        </p>
-<ol>
-<li>
-            For <strong>Sign-in required</strong>, confirm the network name and choose
-            <strong>Open sign-in page</strong>. A new tab opens Firefox's fixed HTTP portal
-            detection page so a Wi-Fi gateway can redirect it. Check the destination before entering
-            information. Never enter your Peak OS session password there.
-          </li>
-<li>
-            Return to Settings and select <strong>Check again</strong>. Settings asks NetworkManager
-            to run its configured internet check. The Wi-Fi status also refreshes in the background.
-            Signing in does not require saving or re-entering the Wi-Fi password in Settings.
-          </li>
-<li>
-            If nothing opens or the page shows a success message while sign-in is still required,
-            try the venue's instructions. Browser security settings and other routes such as
-            Ethernet can prevent a redirect. Peak OS cannot force browser traffic onto Wi-Fi.
-          </li>
-<li>
-            If access remains limited, a check times out, or the result is unknown, you can retry
-            when checks are available, use offline apps, or switch networks. A denied check may
-            require a different Linux session. Settings never disables security controls.
-          </li>
-</ol>
+  Wi-Fi association and internet reachability are separate snapshot fields. The provider reads the
+  selected adapter's IPv4 and IPv6 connectivity values and gives precedence to full internet
+  access, then a captive portal, then limited access. Unavailable, disabled, or inconclusive system
+  checks produce <code>unknown</code>. A manual check asks NetworkManager to run its configured
+  connectivity check, then reads the selected adapter again because the global result can reflect
+  another interface.
+</p>
+<p>
+  For a live captive portal, Settings exposes Firefox's fixed
+  <code>http://detectportal.firefox.com/canonical.html</code> address in a new tab. The browser
+  follows any gateway redirect using its normal routing, which may prefer another interface.
+  Portal navigation takes place in the browser. The daemon's connectivity endpoint accepts a
+  network ID and delegates the check to NetworkManager.
+  <a href="../peak-os/apps/settings/src/modules/wifi/components/InternetStatus.tsx">Captive portal UI</a>.
+</p>
+
+<h2>Backend commands and D-Bus</h2>
+<p>
+  <code>peakd</code> runs as an unprivileged user. It calls <code>/usr/bin/busctl</code> directly
+  with Node's <code>execFile</code> and separate arguments. The following shell equivalents show
+  the calls for device enumeration, property reads, scan requests, radio changes and connectivity
+  checks. The provider obtains the device path from NetworkManager. <code>Devices/2</code> is an
+  example path.
+</p>
+<pre><code class="language-bash">/usr/bin/busctl --system --json=short --no-pager --timeout=3s \
+  --allow-interactive-authorization=no --auto-start=no \
+  call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+  org.freedesktop.NetworkManager GetDevices ''
+
+/usr/bin/busctl --system --json=short --no-pager --timeout=3s \
+  --allow-interactive-authorization=no --auto-start=no \
+  call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager/Devices/2 \
+  org.freedesktop.DBus.Properties GetAll s org.freedesktop.NetworkManager.Device.Wireless
+
+/usr/bin/busctl --system --json=short --no-pager --timeout=3s \
+  --allow-interactive-authorization=no --auto-start=no \
+  call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager/Devices/2 \
+  org.freedesktop.NetworkManager.Device.Wireless RequestScan 'a{sv}' 0
+
+/usr/bin/busctl --system --json=short --no-pager --timeout=3s \
+  --allow-interactive-authorization=no --auto-start=no \
+  call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+  org.freedesktop.DBus.Properties Set ssv org.freedesktop.NetworkManager WirelessEnabled b true
+
+/usr/bin/busctl --system --json=short --no-pager --timeout=15s \
+  --allow-interactive-authorization=no --auto-start=no \
+  call org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+  org.freedesktop.NetworkManager CheckConnectivity ''</code></pre>
+<p>
+  The same <code>GetAll</code> call reads the manager, device, access point, IP configuration and
+  active connection interfaces at their respective object paths. A radio write passes
+  <code>true</code> or <code>false</code> as the boolean and reads the system state back.
+  <code>busctl</code> runs with <code>LC_ALL=C</code>, a 256 KiB output buffer limit and a subprocess
+  timeout 500 ms longer than the D-Bus timeout. The daemon validates typed JSON replies and converts
+  D-Bus failures to public API errors.
+  <a href="../peak-os/services/peakd/src/modules/wifi/providers/network-manager/busctl.ts">D-Bus transport</a>.
+</p>
+<p>
+  Connections and profile operations use a Python helper that calls NetworkManager on the system
+  bus. These command lines show the installed helper path. In the workspace the daemon resolves
+  the same helper under <code>services/peakd/helpers/</code>.
+</p>
+<pre><code class="language-bash">helper=/usr/lib/peak-os/services/peakd/helpers/wifi-activate.py
+/usr/bin/python3 -I "$helper" --check
+/usr/bin/python3 -I -B "$helper"
+/usr/bin/python3 -I -B "$helper" list
+/usr/bin/python3 -I -B "$helper" remember
+/usr/bin/python3 -I -B "$helper" update
+/usr/bin/python3 -I -B "$helper" forget
+/usr/bin/python3 -I -B "$helper" disconnect</code></pre>
+<p>
+  <code>--check</code> verifies that the helper and its Python dependencies can load. At runtime,
+  <code>peakd</code> uses Node's <code>spawn</code> and exchanges newline-delimited JSON over stdin
+  and stdout. Wi-Fi passwords are passed through stdin. The helper uses Python D-Bus bindings and
+  GLib, with <code>LC_ALL=C.UTF-8</code> set by the daemon.
+  <a href="../peak-os/services/peakd/src/modules/wifi/providers/network-manager/activation.ts">Helper launcher</a>,
+  <a href="../peak-os/services/peakd/helpers/wifi-activate.py">Python helper</a>.
+</p>
+
 <h2>Temporary live connections</h2>
 <p>
-          Start with <code>npm run dev:system -- --connect</code> to join an open, WPA2 Personal, or
-          WPA3 Personal network on the selected adapter. A connection result is successful when
-          NetworkManager reports activation and the snapshot shows the corresponding network.
-          NetworkManager handles roaming and immediate replacement of the prior connection on the
-          same adapter. A failed switch or cancellation can leave your device disconnected.
-        </p>
-<p>
-          In temporary connection mode, Peak OS can disconnect the connection it started. Temporary
-          connections end on disconnect or when peakd stops. A new temporary join requires a fresh
-          password for a secured network. NetworkManager can group incorrect passwords with other
-          connection failures.
-        </p>
+  Open, WPA2 Personal and WPA3 Personal networks can be activated. The helper rechecks the selected
+  access point on the system bus, then calls <code>AddAndActivateConnection2</code> with
+  <code>persist=volatile</code> and <code>bind-activation=dbus-client</code> for a new connection.
+  The daemon confirms activation against a fresh snapshot. The temporary activation ends on
+  disconnect or when its helper exits, including when <code>peakd</code> stops. NetworkManager may
+  replace the prior connection on the selected adapter before the new join completes.
+</p>
+
 <h2>Saved live networks</h2>
 <p>
-          Run <code>npm run dev:system -- --profiles</code>. Supported private profiles already
-          saved for the launching user appear under Known networks, including when they are out of
-          range or Wi-Fi is off. The current network appears only under Current network. Once
-          disconnected, it returns to Known networks if saved. Profile UUIDs remain stable across
-          peakd restarts. A nearby saved profile can reconnect using credentials held by
-          NetworkManager.
-        </p>
+  The helper lists profiles through <code>ListConnections</code> and <code>GetSettings</code>. It
+  accepts supported infrastructure Wi-Fi profiles private to the launching Linux user. Eligible
+  profiles retain stable UUIDs and remain available while out of range or with the radio off.
+  Manual reconnection requires a visible access point with matching security. The helper resolves
+  the UUID with <code>GetConnectionByUuid</code> and calls <code>ActivateConnection</code> using
+  the credentials held by NetworkManager.
+</p>
 <p>
-          Settings saves a new network automatically after NetworkManager confirms the connection.
-          The profile starts with auto-connect off. Details can change that preference, disconnect
-          an active profile, or forget it after confirmation. Disconnect keeps credentials and
-          NetworkManager can activate another eligible profile.
-        </p>
+  In saved-network mode, a successful new join promotes the volatile profile to disk with
+  <code>Update2</code> and initially disables auto-connect. The original activation remains bound
+  to the helper. Later saved activations run independently of it. <code>Update2</code> also writes
+  auto-connect changes with a profile version check. NetworkManager applies its own policy when
+  deciding whether to auto-connect.
+</p>
 <p>
-          Under Current network, select the info button, choose <strong>Forget network</strong>, and
-          confirm. Peak OS disconnects the selected active private profile, removes it, and checks
-          NetworkManager again. If removal fails after disconnecting, retry from the confirmation
-          dialog or Known networks. A nearby network still appears under Other networks and a
-          secured network requires a password to join again.
-        </p>
+  Disconnect keeps the profile. For an activation that runs independently of the helper, the
+  helper uses <code>DeactivateConnection</code>. Forgetting an active private profile first
+  deactivates the verified connection, then calls
+  <code>Delete</code> on the profile and checks the resulting connection and profile list. If the
+  deletion fails after deactivation, the profile can remain saved while the device is disconnected.
+  <a href="../peak-os/services/peakd/helpers/wifi_profiles.py">Private profile operations</a>.
+</p>
+
+<h2 id="simulated-workflows">Simulated provider</h2>
 <p>
-          If the connection has no managed profile ID, Settings can only forget a single matching
-          private profile. It reports when a separate connection remains active or another saved
-          profile remains. Changes outside Peak OS appear on the next refresh.
-        </p>
+  The fixture provider keeps radio state, networks, profiles and operation results in memory.
+  Turning the radio off cancels pending work and clears nearby networks. Turning it back on starts a
+  scan and attempts to join the first visible auto-connect profile. A failed or cancelled switch
+  preserves the previous simulated connection. Restarting <code>peakd</code> restores the fixture.
+</p>
 <p>
-          The saved profile persists when peakd stops. The initial activation still ends with peakd.
-          If automatic saving fails, use <strong>Retry save</strong> while the original connection
-          is active. You do not need to join again. Later saved activations run independently of it.
-          System-wide, shared, hidden, and unsupported profiles stay outside Settings. The network
-          must be visible with matching security for manual reconnect. NetworkManager chooses
-          whether to auto-connect based on the saved preference and its system policy.
-        </p>
-<h2>Simulated workflows</h2>
-<ol>
-<li>
-            Use the Wi-Fi switch to turn the simulated radio off and on. Re-enabling it starts a
-            scan and attempts the first eligible auto-join profile.
-          </li>
-<li>
-            Use <strong>Refresh</strong> under Other networks for another asynchronous scan. Search
-            filters current, known, and nearby networks by name.
-          </li>
-<li>
-            Select a nearby supported network. Enter a password for an unsaved personal network or
-            confirm an open connection. Choose whether to connect automatically.
-          </li>
-<li>
-            Open <strong>Details</strong> for information and saved preferences. Disconnect to keep
-            the profile, or confirm Forget network to remove it.
-          </li>
-</ol>
-<p>
-          Join <strong>Corner Café</strong> and select <strong>Check again</strong> to see that
-          sign-in is still required. Use <strong>Simulate sign-in</strong> to restore internet
-          access for this association. A fresh join starts at the portal again. No browser tab opens
-          and no traffic leaves the simulator. <strong>Workshop Mesh</strong> stays limited even
-          when the check succeeds.
-        </p>
+  Corner Café models a captive portal. The simulated sign-in changes the current association's
+  connectivity state to <code>internet</code> in memory. A fresh join starts at the portal again.
+  Workshop Mesh stays <code>limited</code> even after a successful check.
+  <a href="../peak-os/services/peakd/src/modules/wifi/providers/mock.provider.ts">Simulated provider code</a>.
+</p>
+
 <h2>Fictional Wi-Fi credentials</h2>
 <table>
 <thead>
@@ -227,7 +248,7 @@
 <tr>
 <td><code>failure</code>, <code>timeout</code></td>
 <td>
-                Joining Maple Guest produces the selected error. Try another network or retry.
+                Joining Maple Guest produces the selected error.
               </td>
 </tr>
 <tr>
@@ -237,29 +258,22 @@
 <tr>
 <td><code>check-failure</code></td>
 <td>
-                Starts on Corner Café. The first check or simulated sign-in fails. Retry to recover.
+                Starts on Corner Café. The first check or simulated sign-in fails.
               </td>
 </tr>
 </tbody>
 </table>
 <h2>State transitions and limitations</h2>
 <p>
-          In the simulator, radio-off cancels work and clears nearby networks. An attempted switch
-          keeps the existing connection until the new join succeeds. Cancelling leaves the previous
-          connection intact. Profiles and their IDs remain stable until forgotten or the daemon
-          restarts. Scan results are sorted by signal strength and the interface excludes saved and
-          connected entries from Other networks.
-        </p>
+  The live provider refreshes system state after discovery and polls on an eight-second idle
+  interval or a one-second interval while work is pending. A provider outage preserves the last
+  observed snapshot and sets <code>providerAvailable</code> to false. The Settings client also
+  retains its last snapshot if the daemon is unreachable, disables mutations, and retries.
+  Revision events and operation outcomes are covered in the
+  <a href="#wifi-api--events-and-asynchronous-work">Wi-Fi API reference</a>.
+</p>
 <p>
-          Incorrect password, connection failure, and timeout are retryable. If peakd is unreachable
-          the interface keeps the last snapshot for context, disables mutations, and retries. Failed
-          scans offer <strong>Retry scan</strong> when scanning is available. If a saved network
-          fails authentication, use <strong>Review saved network</strong>. Confirm forgetting it
-          only if you want to remove its saved credentials and join again with a new password. For
-          IP configuration failures, retry or choose another network. If the adapter disappears,
-          reconnect the device and wait for discovery to resume.
-        </p>
-<p>
-          Hidden networks, enterprise authentication, static IP, DNS, proxies, hotspots, VPNs,
-          multiple adapters, and MAC randomization configuration are outside this module.
-        </p>
+  The module covers one adapter and personal Wi-Fi connections. Hidden networks, enterprise
+  authentication, static IP, DNS, proxies, hotspots, VPNs and MAC randomization configuration
+  are outside its scope.
+</p>

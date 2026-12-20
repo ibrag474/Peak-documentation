@@ -5,28 +5,27 @@
         </p>
 <h2>Session and endpoints</h2>
 <p>
-          Bootstrap with <code>POST /api/v1/session</code> and use the returned cookie. All Wi-Fi
-          endpoints require that cookie. Writes, including session bootstrap, require the matching
-          <code>Origin</code> and <code>X-Peak-App: settings</code>. Pass
-          <code>Content-Type: application/json</code> when sending a body. GET routes and endpoints
-          with an empty body reject extra parameters.
-        </p>
+  All Wi-Fi endpoints use the <code>peak_session</code> cookie issued by
+  <code>POST /api/v1/session</code>. Workspace runtimes authenticate with the terminal-issued
+  credential. The packaged desktop uses its local session bootstrap. All requests other than
+  <code>GET</code> require a matching <code>Origin</code> and <code>X-Peak-App: settings</code>,
+  including session bootstrap. JSON bodies use <code>Content-Type: application/json</code>.
+  Wi-Fi routes reject query parameters and unexpected body fields.
+  <a href="../peak-os/services/peakd/src/auth/local-session.ts">Local session code</a>.
+</p>
 <p>
-          Live mode requires the local terminal credential before issuing a cookie. Live sessions
-          can read state, subscribe to events, and start scans. All Settings modes also have
-          <code>wifi:check</code> for connectivity checks. Connect, cancel, and disconnect require
-          <code>wifi:connect</code> from the simulator or either opt-in live connection mode.
-          Saved-network writes require <code>wifi:profiles</code>. The simulator and saved-network
-          mode grant this scope. Connecting to a new network in saved-network mode requires both
-          scopes. Radio changes require <code>wifi:manage</code>, available in the simulator and in
-          live sessions started with <code>--radio</code>. The snapshot exposes this permission
-          through <code>canManage</code>. A successful live request returns the state read back from
-          NetworkManager.
-        </p>
+  All Wi-Fi runtimes provide read, scan and connectivity scopes. The simulated and live connection
+  modes add <code>wifi:connect</code>. The simulator and saved-network mode add
+  <code>wifi:profiles</code>. The simulator, packaged desktop and live workspace sessions with
+  <code>--radio</code> grant <code>wifi:manage</code> for radio changes. The snapshot capability
+  flags reflect which actions the active provider and current state support.
+  <a href="#wifi-settings--backend-commands-and-d-bus">Backend commands and D-Bus</a>.
+</p>
 <table>
 <thead>
 <tr>
 <th scope="col">Method and path under <code>/api/v1/wifi</code></th>
+<th scope="col">Scope</th>
 <th scope="col">Request</th>
 <th scope="col">Success</th>
 </tr>
@@ -34,21 +33,25 @@
 <tbody>
 <tr>
 <td><code>GET /state</code></td>
+<td><code>wifi:read</code></td>
 <td>None</td>
 <td>200 snapshot</td>
 </tr>
 <tr>
 <td><code>GET /events</code></td>
+<td><code>wifi:read</code></td>
 <td>None</td>
 <td>200 event stream</td>
 </tr>
 <tr>
 <td><code>POST /scan</code></td>
+<td><code>wifi:scan</code></td>
 <td>Empty</td>
 <td>202 operation ID</td>
 </tr>
 <tr>
 <td><code>POST /connectivity</code></td>
+<td><code>wifi:check</code></td>
 <td>
                 Current <code>networkId</code> string. Only the simulator on a captive network
                 accepts the optional flag <code>simulateSignIn: true</code>. No destination or
@@ -58,11 +61,13 @@
 </tr>
 <tr>
 <td><code>PUT /radio</code></td>
+<td><code>wifi:manage</code></td>
 <td>Boolean <code>enabled</code></td>
-<td>200 snapshot</td>
+<td>200 snapshot with live radio state read back from NetworkManager.</td>
 </tr>
 <tr>
 <td><code>POST /connect</code></td>
+<td><code>wifi:connect</code>, plus <code>wifi:profiles</code> for a new network in saved-network mode.</td>
 <td>
                 String <code>networkId</code>, optional 1–128 character <code>password</code> and
                 boolean <code>autoConnect</code>. For live connections omit
@@ -74,16 +79,19 @@
 </tr>
 <tr>
 <td><code>DELETE /operations/:id</code></td>
+<td><code>wifi:connect</code></td>
 <td>Connection operation UUID</td>
 <td>200 snapshot</td>
 </tr>
 <tr>
 <td><code>POST /disconnect</code></td>
+<td><code>wifi:connect</code></td>
 <td>Empty</td>
 <td>200 snapshot</td>
 </tr>
 <tr>
 <td><code>POST /profiles</code></td>
+<td><code>wifi:profiles</code></td>
 <td>
                 String <code>networkId</code> for the current connection in saved-network mode.
                 Supports retrying a failed save and returns the current snapshot if already saved.
@@ -92,16 +100,18 @@
 </tr>
 <tr>
 <td><code>PATCH /profiles/:uuid</code></td>
+<td><code>wifi:profiles</code></td>
 <td>Profile UUID and boolean <code>autoConnect</code></td>
 <td>200 snapshot</td>
 </tr>
 <tr>
 <td><code>DELETE /profiles/:uuid</code></td>
+<td><code>wifi:profiles</code></td>
 <td>Profile UUID</td>
 <td>
                 200 snapshot after removal. Live mode deactivates the matching active profile first
                 and checks the updated connection and profile list. Failure to verify removal
-                returns 503 <code>PROFILE_FAILED</code>. Refresh state before retrying.
+                returns 503 <code>PROFILE_FAILED</code>.
               </td>
 </tr>
 </tbody>
@@ -155,7 +165,8 @@
           retry. Use the other capability flags to determine which controls to show.
           <code>providerAvailable</code> distinguishes live data from the most recent snapshot.
           Adapter values are <code>available</code>, <code>missing</code>, and <code>blocked</code>.
-          Definitions live in <code>packages/contracts/src/index.ts</code>.
+          <a href="../peak-os/packages/contracts/src/index.ts">Shared contracts</a>,
+          <a href="../peak-os/services/peakd/src/modules/wifi/wifi.routes.ts">Wi-Fi routes</a>.
         </p>
 <h2>Events and asynchronous work</h2>
 <pre><code>event: wifi-state
@@ -163,12 +174,12 @@ data: {"instanceId":"4bf591e3-627e-4d35-a35f-2ce25f2ee07e","revision":9}
 </code></pre>
 <p>
           The stream sends a revision on subscription and after state changes. Heartbeat comments
-          keep idle streams active. After a reconnect or a changed revision, read
-          <code>/state</code>. A new <code>instanceId</code> invalidates prior revisions and
-          operation IDs. A 202 response acknowledges the operation. Find it by ID in
-          <code>operations</code>, then read its result in <code>recentOperations</code> (up to 12)
-          as <code>success</code>, <code>cancelled</code>, or <code>failed</code> with a code. After
-          a request timeout, refresh the snapshot before resubmitting.
+          keep idle streams active. Settings reads <code>/state</code> after reconnecting or
+          receiving a new revision. A new <code>instanceId</code> invalidates prior revisions and
+          operation IDs. A 202 response acknowledges the operation. The ID appears in
+          <code>operations</code> while pending and in <code>recentOperations</code> (up to 12)
+          after completion. Results are <code>success</code>, <code>cancelled</code>, or
+          <code>failed</code> with an error code.
         </p>
 <p>
           In saved-network mode a confirmed new connection enters <code>phase: "saving"</code> while
@@ -178,13 +189,12 @@ data: {"instanceId":"4bf591e3-627e-4d35-a35f-2ce25f2ee07e","revision":9}
         </p>
 <p>
 <code>canCheckConnectivity</code> indicates an active connection with check support.
-          Submit a check when no other operation is pending. The <code>connectivity</code> operation
-          is separate from <code>scan</code> and <code>connect</code>. A successful check means a
-          new observation is available. Read <code>connection.connectivity</code> for the actual
-          result, which may still be <code>captive</code>, <code>limited</code>, or
-          <code>unknown</code>. Live checks have a 25-second overall deadline. They can fail earlier
-          on a D-Bus timeout. Check failures leave Wi-Fi associated unless the underlying connection
-          changes.
+          A check requires an idle provider. A successful <code>connectivity</code> operation
+          means there is a new observation, and <code>connection.connectivity</code> contains the
+          observed result. Live checks have a 25-second deadline. A live scan has a 20-second
+          deadline, and a live connect has 45 seconds to reach confirmed activation. D-Bus calls
+          can time out earlier. Check failures leave Wi-Fi associated unless the underlying
+          connection changes.
         </p>
 <h2>Error codes</h2>
 <pre><code>{
@@ -225,7 +235,8 @@ data: {"instanceId":"4bf591e3-627e-4d35-a35f-2ce25f2ee07e","revision":9}
             <code>CONNECTION_FAILED</code>, <code>CONNECTION_TIMEOUT</code>,
             <code>IP_CONFIG_FAILED</code>, <code>ADAPTER_UNAVAILABLE</code>,
             <code>CHECK_DENIED</code>, <code>CHECK_TIMEOUT</code>, <code>CHECK_FAILED</code>,
-            <code>CHECK_DISABLED</code>, <code>CONNECTION_CHANGED</code>, <code>SCAN_DENIED</code>,
+            <code>CHECK_DISABLED</code>, <code>CONNECTION_CHANGED</code>, <code>CONFLICT</code>,
+            <code>SCAN_DENIED</code>,
             <code>SCAN_FAILED</code>, or <code>SCAN_TIMEOUT</code>. A provider outage uses
             <code>PROVIDER_UNAVAILABLE</code> as an operation result or HTTP 503.
             <code>PROFILE_FAILED</code> is HTTP 503 for a profile operation failure.
