@@ -52,6 +52,10 @@
 <td>React feature modules and a same-origin API client.</td>
 </tr>
 <tr>
+<td><code>apps/terminal</code>, <code>services/terminal</code></td>
+<td><a href="#terminal">Terminal frontend and backend</a>. A dedicated loopback listener in <code>peakd</code> serves and authorizes the app. A separate service owns each shell’s Linux PTY and process scope.</td>
+</tr>
+<tr>
 <td><code>services/peakd</code></td>
 <td>
                 HTTP routing, validation, local sessions, events, static assets, and Wi-Fi
@@ -69,8 +73,8 @@
 <tr>
 <td><code>docs</code>, <code>tests/e2e</code>, <code>packaging/debian</code></td>
 <td>
-                Static Help content, compiled-runtime Firefox tests, and a reserved Debian packaging
-                directory.
+                Static Help content, compiled-runtime Firefox tests, and Debian package and
+                desktop session integration.
               </td>
 </tr>
 </tbody>
@@ -126,7 +130,8 @@
           passwords through peakd.
         </p>
 <p>
-          Debian packaging will define the systemd service and unprivileged user. Packaged
-          persistent configuration requires production session identity, application permissions,
-          and scoped Polkit authorization.
+          On the Debian image, <a href="#peak-session">peak-session</a> starts peakd and the
+          Cage-hosted browser under the signed-in user. Settings requests use the active local
+          login and application permissions. NetworkManager applies its Polkit rules to Wi-Fi
+          changes.
         </p>

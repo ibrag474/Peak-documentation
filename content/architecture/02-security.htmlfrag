@@ -10,7 +10,7 @@
             against its local origin allowlist.
           </li>
 <li>
-            A same-origin bootstrap issues an opaque, expiring <code>HttpOnly</code>,
+            A same-origin bootstrap issues an opaque <code>HttpOnly</code>,
             <code>SameSite=Strict</code> cookie for <code>/api/v1</code>. Wi-Fi reads and writes
             require an authorized session.
           </li>
@@ -74,6 +74,22 @@
           NetworkManager after the helper exits. NetworkManager manages subsequent saved-profile
           activations.
         </p>
+<h2>Packaged desktop session</h2>
+<p>
+          <a href="#peak-session--how-settings-signs-in">peak-session hands Settings a one-time
+          bootstrap credential</a> after Linux login. The daemon checks that the desktop login is
+          active before issuing a cookie or serving a protected API request. Browser session
+          records are stored in daemon memory and disappear when it exits.
+        </p>
+<h2>Terminal boundary</h2>
+<p>
+          Terminal uses its own loopback origin at <code>http://127.0.0.2:3801</code> and a
+          separate authorization cookie. Privileged Firefox code proves possession of a credential
+          created by <code>peak-session</code>. The Terminal gateway checks the active desktop login
+          when authorizing requests and while a stream is open. It connects to the shell backend
+          over a Unix socket in the login’s private runtime directory. Each shell runs with the
+          desktop account’s Linux permissions. See <a href="#terminal--http-and-browser-authorization">Terminal browser authorization</a>.
+        </p>
 <h2>Threat model and known limitations</h2>
 <p>
           The guards target hostile internet sites, cross-site requests, DNS rebinding, framing, and
@@ -85,7 +101,6 @@
         </p>
 <p>
           The HTTP service uses plain loopback HTTP. The developer credential proves access to the
-          launching terminal. A packaged system needs an authenticated OS session and narrowly
-          scoped Polkit actions for persistent Wi-Fi configuration changes. The service exposes only
-          its typed Wi-Fi API.
+          launching terminal. The packaged desktop uses its authenticated local login.
+          NetworkManager applies its own Polkit rules to persistent Wi-Fi configuration changes.
         </p>
