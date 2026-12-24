@@ -2,17 +2,22 @@
 <h1>The custom dock</h1>
 <p>Peak Desktop Environment · <code>peak-04-the-custom-dock</code> · working tree based on <code>25d15ec96ad3</code></p>
 </header>
-<p>The dock puts quick-access bookmarks on the left, the native tab strip in the middle, and a clock on the right. All three share a <code>#191919</code> background in regular color modes and the system palette in forced-colors mode.</p>
+<p>The dock puts quick-access launchers on the left, the native tab strip in the middle, and a clock on the right. All three share a <code>#191919</code> background in regular color modes and the system palette in forced-colors mode.</p>
 <p>The dock stays visible in browser fullscreen (<kbd>F11</kbd>) and hides in page or video fullscreen. The new-tab <strong>+</strong> is beside the address bar. For tab selection, overlap, and detaching behavior, see <a href="#bottom-tab-bar">Bottom tab bar</a>.</p>
 <p>See <a href="#minimize-maximize">Minimize and maximize windows</a> for the window controls and dock restore behavior.</p>
 <h2 id="quick-access">Set up quick-access bookmarks</h2>
 <ol>
 <li>From the Bookmarks menu, open <strong>Manage Bookmarks</strong>.</li>
 <li>Create a folder named exactly <code>peak-quick-access</code> under <strong>Bookmarks Toolbar</strong>, <strong>Bookmarks Menu</strong>, or <strong>Other Bookmarks</strong>.</li>
-<li>Add website bookmarks directly to that folder. Drag them into the order you want them to appear in the dock.</li>
+<li>Add bookmarks for your web apps or sites directly to that folder. Drag them into the order you want them to appear in the dock. To remove an app from quick access, move its bookmark out of the folder or delete it.</li>
 </ol>
-<p>The dock shows favicons for direct HTTP and HTTPS bookmarks. It skips nested bookmarks and separators. A site's title appears in the tooltip and is available to screen readers. A generic bookmark icon appears when a favicon is unavailable.</p>
-<p>Click an icon, or focus it and press <kbd>Enter</kbd>, to open the site in a new foreground tab. Bookmark changes appear automatically. The strip takes up at most 30% of the dock width and scrolls when the icons overflow. It disappears when there are no eligible bookmarks. If several folders have the exact same name, Peak uses the oldest one.</p>
+<p>The dock shows favicons for direct HTTP and HTTPS bookmarks. It skips subfolders, their contents, separators, and other URL schemes. The bookmark title supplies the tooltip and screen reader label. An untitled bookmark uses its URL, and a generic bookmark icon appears when a favicon is unavailable.</p>
+<p>Click an icon, or focus it and press <kbd>Enter</kbd>, to open the site in a new foreground tab. Changes to the selected folder and its shortcuts appear automatically. The strip takes up at most 30% of the dock width and scrolls when the icons overflow. It takes up no space when it has no launchers.</p>
+<h3 id="quick-access-source">How the dock builds the launcher list</h3>
+<p>When the workspace bottom bar first becomes visible in a window, <code>startWorkspaceQuickAccess()</code> initializes the strip. It searches the current browser profile's Firefox Places bookmarks for the exact title <code>peak-quick-access</code>, keeping only folders. The search covers the profile, so the folder may also be nested elsewhere. If multiple folders match, the earliest creation date wins, with the bookmark GUID breaking ties. The dock uses the selected folder's direct children in bookmark order.</p>
+<p>The strip listens for bookmark additions, removals, moves, and title and URL changes. It refreshes when a change involves the selected folder or its direct children, or when a matching folder is added or renamed. Moving a bookmark into or out of the folder is detected through its new or previous parent. The renderer reuses buttons by bookmark GUID and moves them into the updated order.</p>
+<p>In a <a href="#peak-session">Peak OS desktop session</a>, built-in launchers appear before the folder's entries. Settings appears when Firefox has <code>PEAK_DESKTOP_SESSION_FILE</code> in its environment, and <a href="#terminal">Terminal</a> appears when it has <code>PEAK_TERMINAL_SESSION_FILE</code>. When both appear, the order is Settings, Terminal, then the bookmarks. The built-in launchers work independently of whether the folder exists or has eligible bookmarks.</p>
+<p>See <a href="../Peak-Desktop-Environment/browser/components/tabbrowser/content/workspace-quick-access.mjs"><code>workspace-quick-access.mjs</code></a> for the current implementation.</p>
 <h2>Clock</h2>
 <p>The clock shows local time using the system's 12- or 24-hour format and updates at the start of each minute. Hover over it for the full date. The display also refreshes after wake, a time zone or application locale change, or when the Peak window regains focus.</p>
 <h2>Try it</h2>
@@ -21,12 +26,12 @@
 MOZ_PURGE_CACHES=1 ./mach run</code></pre>
 <ol>
 <li>Set up the quick-access folder and add two website bookmarks. Check that the dock shows their icons in folder order.</li>
-<li>Reorder the bookmarks and open one from the dock. Check that it opens in a new foreground tab.</li>
+<li>Reorder the bookmarks, move one out of the folder, and check that the dock updates. Focus the remaining shortcut and press <kbd>Enter</kbd> to check that it opens in a new foreground tab.</li>
 <li>Hover over the clock to see the date. Check that the background is continuous across the bookmark, tab, and clock areas.</li>
 <li>Press <kbd>F11</kbd> and check that the dock stays visible. Enter fullscreen from a page or video and check that the dock returns when you exit.</li>
 </ol>
 <h2>Code changes</h2>
-<p>The patches show the current branch changes relative to the bottom tab bar commit <code>25d15ec96ad3</code>.</p>
+<p>The patches show the original custom dock changes relative to the bottom tab bar commit <code>25d15ec96ad3</code>.</p>
 <h3>Dock layout and appearance</h3>
 <section>
 <h4><a href="../Peak-Desktop-Environment/browser/base/content/navigator-toolbox.inc.xhtml"><code>navigator-toolbox.inc.xhtml</code></a></h4>

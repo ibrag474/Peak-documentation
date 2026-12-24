@@ -10,6 +10,7 @@
 <li><a href="#build">Build steps</a></li>
 <li><a href="#verification">Testing the image</a></li>
 <li><a href="#qemu">Run in QEMU</a></li>
+<li><a href="#qemu-package-test">Test rebuilt packages in QEMU</a></li>
 </ul>
 </nav>
 </div>
@@ -46,6 +47,12 @@
 <li>Build the five <code>.deb</code> files with the <a href="../peak-os/packaging/debian/build-packages.sh">Debian package recipe</a> and pass them to the image builder.</li>
 </ol>
 <p>To retry only the ISO stage, pass the completed <code>packages/</code> directory and a new ISO output directory as two arguments to <code>./build-image.sh</code>.</p>
+<h3>Rebuild selected packages</h3>
+<p>Run <code>./build-image.py --list-packages</code> from the workspace root to see the available Debian package names. Use <code>--rebuild-package NAME</code> once per package you want to rebuild.</p>
+<pre><code>./build-image.py --rebuild-package peak-session --rebuild-package peak-terminal</code></pre>
+<p>The script copies the other packages from the newest complete package set under <code>artifacts/peak-os-debian/build.*/packages/</code> into a fresh build directory. It builds the ISO from the combined set and publishes it to <code>artifacts/peak-os-debian/iso-build/</code>. Run <code>./build-image.py --rebuild-packages</code> to create the first complete set or to rebuild everything together when package versions change.</p>
+<p>Add <code>--packages-only</code> to either rebuild command to stop after saving the complete package set. This skips Docker and live-build. The script prints the directory to use for <a href="#qemu-package-test">testing in an installed VM</a> or for a later ISO build with <code>./build-image.py --packages DIRECTORY</code>.</p>
+<pre><code>./build-image.py --rebuild-package peak-session --packages-only</code></pre>
 <p>Successive ISO builds share downloaded Debian archives under <code>artifacts/peak-os-debian/debian-package-cache/trixie-amd64/</code>. The first build fills the cache. Each build refreshes the package indexes and assembles a fresh filesystem using the Peak packages supplied for that run. <a href="https://manpages.debian.org/trixie/live-build/lb_config.1.en.html">Debian live-build cache options</a></p>
 <p>The ISO keeps Debian’s standard Live packages, recommended packages, and installer options. It adds the five Peak packages and their dependencies.</p>
 <p class="muted"><a href="https://packages.debian.org/trixie/live-task-standard">Debian Standard Live package set</a> · <a href="https://manpages.debian.org/trixie/live-build/lb_config.1.en.html">Debian live-build reference</a> · <a href="https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-package-installation.en.html">Adding local Debian packages</a></p>
@@ -99,6 +106,37 @@ qemu-system-x86_64 \
   -cdrom "$peak_iso" \
   -boot d</code></pre>
 <p>Change <code>xres</code> and <code>yres</code> to the width and height you want, then restart the VM with the updated command.</p>
+</section>
+<section id="qemu-package-test">
+<h2>Test rebuilt packages in QEMU</h2>
+<p>Use an installed Peak OS VM on a qcow2 disk as your baseline. After shutting it down, create a fresh overlay for each test. The overlay holds the guest’s changes and reads the rest from the baseline disk.</p>
+<ol>
+<li>
+<p>Run this block in Bash from the workspace root on the host. It rebuilds <code>peak-session</code>, saves the actual package directory in <code>package_dir</code>, and creates a fresh overlay. If your installed VM disk is elsewhere, change the path after <code>-b</code>.</p>
+<pre><code>package_dir=$(./build-image.py --rebuild-package peak-session --packages-only --print-package-dir) &amp;&amp;
+  test_dir=$(mktemp -d "$PWD/artifacts/peak-os-dev.XXXXXX") &amp;&amp;
+  qemu-img create -f qcow2 -F qcow2 \
+    -b "$PWD/artifacts/peak-os-test.qcow2" "$test_dir/test.qcow2"</code></pre>
+</li>
+<li>
+<p>Once the overlay is created, run this command in the same terminal. This example uses the default BIOS. Use the same firmware settings as the baseline VM.</p>
+<pre><code>qemu-system-x86_64 \
+  -machine accel=kvm:tcg \
+  -m 4G -smp 4 -vga virtio \
+  -drive "file=$test_dir/test.qcow2,format=qcow2" \
+  -virtfs "local,path=$package_dir,mount_tag=peak_packages,security_model=none,readonly=on"</code></pre>
+</li>
+<li>
+<p>In a guest shell, mount the read-only share and copy the packages to a fresh local directory. Install all five together so APT can resolve their version dependencies. <code>--reinstall</code> applies rebuilt packages whose version numbers match the installed ones.</p>
+<pre><code>sudo mkdir -p /mnt/peak-packages
+sudo mount -t 9p -o trans=virtio,version=9p2000.L,ro peak_packages /mnt/peak-packages
+guest_package_dir=$(mktemp -d)
+chmod 755 "$guest_package_dir"
+cp /mnt/peak-packages/peak-*.deb "$guest_package_dir/"
+sudo apt-get install --reinstall "$guest_package_dir"/peak-*.deb</code></pre>
+</li>
+<li><p>Reboot the guest, sign in, and exercise the feature you changed. Shut it down before discarding the test overlay. Use a new overlay from the baseline for the next test.</p></li>
+</ol>
 </section>
 <footer class="wrap">
 <a href="#application-architecture">Peak OS architecture</a>

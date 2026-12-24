@@ -31,6 +31,10 @@ The launcher generates a credential for the desktop login. It passes the credent
 
 Each login gets a new `peak-desktop-*` directory. When Cage exits, `peakd` fails, or the launcher receives a termination signal, the launcher stops its remaining child processes. It allows up to 4.5 seconds for shutdown before force-stopping any remaining children. It then removes the private runtime directory.
 
+## App tab close requests
+
+Firefox uses the session environment to identify which bundled apps can request to close their own tabs. See [App tab close requests](#app-tab-close).
+
 ## Terminal backend
 
 The launcher starts one Terminal backend for each desktop login, including the live session. It supplies a login-specific prefix through `PEAK_TERMINAL_SCOPE` so it can ask the user’s systemd manager to stop the login’s remaining Terminal scopes before restarting a failed backend or completing shutdown. The browser depends on Settings readiness to start. Terminal’s backend is supervised independently and can recover while the desktop stays open. See [Terminal shell startup and cleanup](#terminal--shell-startup-and-cleanup) and [Terminal browser authorization](#terminal--http-and-browser-authorization).

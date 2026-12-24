@@ -1,5 +1,12 @@
 # Peak OS Handbook
 
+## Investigation requests
+
+When the user asks to investigate, treat the task as read-only unless they also
+explicitly ask for changes. Inspect the available evidence and report findings,
+verification limits, and any proposed fix. Do not edit repository files or apply
+a fix without that explicit request.
+
 ## Where to work
 
 - Edit the relevant article in `content/`. Use `README.md` for authoring examples and setup. Add new topics as Markdown in the appropriate section folder.
@@ -11,6 +18,7 @@
 
 - Verify changed commands, paths, API behavior, and defaults against the relevant workspace code or checked-in project material. Preserve existing qualifiers, examples, diagrams, tables, and exact code or patch text unless the requested edit changes them.
 - Keep historical proposals and walkthroughs in their original context. Cover Peak OS and its Desktop Environment, with the inherited Firefox source documentation and links to that corpus outside the handbook's scope.
+- For each Peak change to Firefox, document the implementation under Desktop Environment. Name the base revision and include the actual unified diff for every changed or new Firefox source file. Use the existing collapsible `View patch for …` blocks with `diff-add` and `diff-remove` styling, and link each file to its source.
 - Edit migrated `.htmlfrag` files in place when they contain structure that matters, such as SVGs, patch formatting, or interactive figures. The original workspace articles are references for the migration.
 
 ## Verify the change

@@ -1,8 +1,10 @@
 # Terminal
 
-Open **Terminal** from the Peak dock and choose **Start shell**. Terminal starts the interactive shell configured for your Linux account in your home directory. On the live ISO, that account is `peak-live`. A shell keeps running while its tab is in the background. Closing or reloading the tab ends the shell and stops the jobs in its process scope. After a shell exits, choose **New shell** to start a fresh session.
+Open **Terminal** from the Peak dock. As soon as the page loads, Terminal starts the interactive shell configured for your Linux account in your home directory. On the live ISO, that account is `peak-live`. A shell keeps running while its tab is in the background. Closing or reloading the tab ends the shell and stops the jobs in its process scope. When the shell exits with a numeric status, Terminal closes its tab after the connection closes. If a signal ends the shell or the connection fails, Terminal shows the result and you can reload the tab to start a fresh session.
 
-Use the **Copy** and **Paste** buttons to transfer text between the console and the system clipboard. You can interrupt a foreground command with <kbd>Ctrl</kbd>+<kbd>C</kbd> and resize the workspace while running full-screen programs such as `top`. Terminal works offline in live and installed sessions.
+The console fills the window below the title bar while the shell is running. Connection and exit messages appear along the bottom when needed.
+
+Select text in the console and press <kbd>Ctrl</kbd>+<kbd>C</kbd> to copy it. Press <kbd>Ctrl</kbd>+<kbd>V</kbd> to paste from the system clipboard. With no text selected, <kbd>Ctrl</kbd>+<kbd>C</kbd> interrupts a foreground command. You can resize the workspace while running full-screen programs such as `top`. Terminal works offline in live and installed sessions.
 
 ## How it works
 
@@ -27,7 +29,7 @@ The two WebSockets carry traffic in both directions. The connection to the backe
 
 | Component | Tools and responsibilities |
 | --- | --- |
-| `peak-os/apps/terminal` | TypeScript, React 19, and Vite 7 with the `/terminal/` base path. xterm.js 6 renders terminal escape sequences and handles input. `@xterm/addon-fit` and a `ResizeObserver` fit the grid to the workspace. The app uses shared Peak UI tokens, xterm.js screen-reader mode, and a 1,500-line scrollback held in the tab. Copy and Paste use the browser Clipboard API on user action. |
+| `peak-os/apps/terminal` | TypeScript, React 19, and Vite 7 with the `/terminal/` base path. xterm.js 6 renders terminal escape sequences and handles input and browser clipboard events. `@xterm/addon-fit` and a `ResizeObserver` fit the grid to the workspace. The app uses shared Peak UI tokens, xterm.js screen-reader mode, and a 1,500-line scrollback held in the tab. |
 | `peak-os/services/peakd/src/modules/terminal` | A dedicated Fastify 5 instance in `peakd`. `@fastify/static` serves the compiled app. `ws` 8 handles the HTTP upgrade and relays WebSocket messages to the backend. |
 | `peak-os/services/terminal` | A separate TypeScript service running on packaged Node.js 26. It uses Node’s HTTP server and `ws` 8 over a Unix socket. `node-pty` 1.1.0 provides native Linux PTY access. The systemd user manager tracks each shell and its jobs. |
 | `peak-os/packages/contracts` | `@peak-os/contracts` supplies shared Zod schemas, inferred TypeScript types, error codes, routes, and transport limits. |
@@ -37,7 +39,7 @@ A PTY gives interactive programs a terminal device, terminal dimensions, and job
 
 ## HTTP and browser authorization
 
-All browser requests below go to `http://127.0.0.2:3801`. Loading the page creates no shell. Selecting **Start shell** or **New shell** runs the two authorization requests and attempts the WebSocket upgrade.
+All browser requests below go to `http://127.0.0.2:3801`. On load, the frontend runs the two authorization requests and attempts the WebSocket upgrade to start a shell.
 
 | Request | Purpose |
 | --- | --- |
@@ -63,7 +65,7 @@ The browser connects to `ws://127.0.0.2:3801/api/apps/terminal/v1/stream`. After
 | Browser → backend | `{ "type": "resize", "cols": 100, "rows": 30 }` | Updates the PTY size so programs such as `top` can redraw when the workspace changes. |
 | Browser → backend | `{ "type": "ack", "totalBytes": 4096 }` | Reports the cumulative output bytes processed by xterm.js. The backend checks that the count never decreases or exceeds the bytes sent. |
 | Backend → browser | `{ "type": "exit", "code": 7, "signal": null }` | Reports a numeric exit status or signal and closes the stream. The unused field is `null`. The backend allows up to one second to drain queued output. |
-| Gateway or backend → browser | `{ "type": "error", "code": "START_FAILED" }` | Reports a stream failure and closes the connection. The app shows a status and offers **New shell**. |
+| Gateway or backend → browser | `{ "type": "error", "code": "START_FAILED" }` | Reports a stream failure and closes the connection. The app shows the failure in the status. |
 
 Both WebSocket servers cap incoming messages at 64 KiB and disable compression. The client splits input into 64 KiB chunks and rejects a write that would put its browser send queue over 1 MiB. The relay checks for more than 1 MiB of pending sends on either leg. The backend sends at most 256 KiB of unacknowledged output. It pauses PTY reads when that window fills and resumes below 128 KiB. If queued output exceeds 512 KiB, it ends the stream with `STREAM_TIMEOUT`. This bounds memory use when programs print faster than the browser can render.
 
@@ -74,8 +76,8 @@ The gateway allows five seconds for `open` and backend connection setup, with a 
 1. **Desktop login.** [Peak session](#peak-session) starts the backend alongside `peakd` in live and installed sessions. The backend requires Linux, an unprivileged user, a private runtime directory owned by that user, and executable `systemd-run`. It binds `$XDG_RUNTIME_DIR/peak-desktop-*/terminal.sock` with owner-only access. The gateway points to that socket for this login.
 2. **PTY and scope.** The backend reads the account’s home directory, user name, and shell from the operating system. It requires an absolute, executable shell path and rejects the disabled shell entries `/usr/sbin/nologin` and `/bin/false`. It uses `node-pty` to launch `/usr/bin/systemd-run --user --scope --quiet --unit <scope> -- <shell>` in the home directory with the initial grid dimensions. The scope name is `peak-terminal-<login-id>-<uuid>.scope`.
 3. **Shell environment.** The backend supplies `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH=/usr/local/bin:/usr/bin:/bin`, `LANG` (default `C.UTF-8`), `TERM=xterm-256color`, and `COLORTERM=truecolor`. It passes through `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` when available. The process runs with the desktop account’s Linux permissions. The backend checks the user manager for `ActiveState=active` before sending `ready`.
-4. **Interactive I/O.** The backend holds the PTY master and the shell uses the slave as its terminal. The Linux terminal driver handles control characters. With the usual terminal settings, <kbd>Ctrl</kbd>+<kbd>C</kbd> generates `SIGINT` for the foreground process group. Terminal scrollback lives in xterm.js and shell history follows the configured shell’s own settings.
-5. **Session end.** Closing or reloading the tab closes the WebSocket. A disconnect, loss of login authorization, backend shutdown, or normal shell exit also ends the stream. The backend kills the PTY child if it is still running and stops the entire scope with `systemctl --user stop`, falling back to `systemctl --user kill --signal=KILL` if stopping fails. This reaches background jobs still in the scope. **New shell** creates a fresh PTY and scope. The four-stream cap applies at both the gateway and the backend.
+4. **Interactive I/O.** The backend holds the PTY master and the shell uses the slave as its terminal. The Linux terminal driver handles control characters. With no selection in Terminal and the usual terminal settings, <kbd>Ctrl</kbd>+<kbd>C</kbd> generates `SIGINT` for the foreground process group. Terminal scrollback lives in xterm.js and shell history follows the configured shell’s own settings.
+5. **Session end.** Closing or reloading the tab closes the WebSocket. A disconnect, loss of login authorization, backend shutdown, or normal shell exit also ends the stream. The backend kills the PTY child if it is still running and stops the entire scope with `systemctl --user stop`, falling back to `systemctl --user kill --signal=KILL` if stopping fails. This reaches background jobs still in the scope. Reloading the tab creates a fresh PTY and scope. The four-stream cap applies at both the gateway and the backend.
 6. **Backend failure or logout.** When the backend exits, `peak-session` stops any leftover scopes for that login and removes its socket. During an active desktop session it waits one second before restarting the backend. The user can open a fresh shell after it restarts. At desktop shutdown the launcher waits for cleanup and removes the private runtime directory. The user manager can find and stop the jobs in each scope even after a backend crash.
 
 ## Development and packaging
@@ -103,9 +105,12 @@ For startup failures, check `journalctl -b -u greetd.service` from a console wit
 
 ## Verify Terminal
 
-1. After the desktop opens, launch Terminal from the dock and choose **Start shell**. Run `tty`, `id -un`, and `pwd` to confirm that the shell has a PTY and uses the desktop account and its home directory. Expect `peak-live` on the live ISO or your login name on an installed system.
+1. After the desktop opens, launch Terminal from the dock. Run `tty`, `id -un`, and `pwd` to confirm that the shell starts automatically, has a PTY, and uses the desktop account and its home directory. Expect `peak-live` on the live ISO or your login name on an installed system.
 2. Run `stty size` before and after resizing the workspace. Open `top` to check interactive redraw, then quit it with <kbd>Q</kbd>.
-3. Run a harmless foreground process such as `sleep 60` and interrupt it with <kbd>Ctrl</kbd>+<kbd>C</kbd>. Check that the prompt returns.
-4. Run `exit 7` and check that Terminal reports exit status 7. Choose **New shell** and confirm that it starts in your home directory.
-5. Test again with networking disabled. Terminal and [Settings](#getting-started) both load from local assets.
+3. Select some console output, copy it with <kbd>Ctrl</kbd>+<kbd>C</kbd>, and paste it at the prompt with <kbd>Ctrl</kbd>+<kbd>V</kbd>. Check that the selected text appears at the prompt. Clear the input before proceeding.
+4. Run a harmless foreground process such as `sleep 60` and interrupt it with <kbd>Ctrl</kbd>+<kbd>C</kbd> with no text selected. Check that the prompt returns.
+5. In Bash, run `xit` to produce a command-not-found error, then run `exit`. Confirm that the Terminal tab closes. Open Terminal again from the dock and confirm that the new shell starts in your home directory.
+6. In separate sessions, run `exit 7` and `exit 0`. Confirm that the Terminal tab closes each time.
+7. In Bash, run `kill -KILL "$$"` to end the shell by signal. Confirm that Terminal displays the signal and keeps the tab open. Reload the tab to start a fresh session.
+8. Test again with networking disabled. Terminal and [Settings](#getting-started) both load from local assets.
 
